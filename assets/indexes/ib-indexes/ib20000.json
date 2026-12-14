@@ -1,0 +1,492 @@
+{
+	"type" : "FeatureCollection",
+	"name" : "TileIndex",
+	"features" : [
+		{
+			"type" : "Feature",
+			"geometry" : {
+				"type" : "Polygon",
+				"coordinates" : [
+					[
+						[ 113.8242232513, 22.5714686349 ],
+						[ 113.8244980583, 22.4631062226 ],
+						[ 113.9702356023, 22.4633586903 ],
+						[ 113.9700744585, 22.5717224581 ],
+						[ 113.8242232513, 22.5714686349 ]
+					]
+				]
+			},
+			"properties" : {
+				"OBJECTID" : 1,
+				"SHEETNO" : "1",
+				"Shape_Length" : 54000,
+				"Shape_Area" : 180000000,
+				"REVISIONDATE" : "30/10/2026",
+				"FGDB" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T1&productFormat=FGDB",
+				"GML" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T1&productFormat=GML",
+				"DGN" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T1&productFormat=DGN",
+				"DWG" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T1&productFormat=DWG",
+				"TIFF" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T1&productFormat=TIFF"
+			}
+		},
+		{
+			"type" : "Feature",
+			"geometry" : {
+				"type" : "Polygon",
+				"coordinates" : [
+					[
+						[ 113.9700744585, 22.5717224581 ],
+						[ 113.9702356023, 22.4633586903 ],
+						[ 114.1159746939, 22.4634795038 ],
+						[ 114.1159272187, 22.5718439237 ],
+						[ 113.9700744585, 22.5717224581 ]
+					]
+				]
+			},
+			"properties" : {
+				"OBJECTID" : 2,
+				"SHEETNO" : "2",
+				"Shape_Length" : 54000,
+				"Shape_Area" : 180000000,
+				"REVISIONDATE" : "30/10/2026",
+				"FGDB" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T2&productFormat=FGDB",
+				"GML" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T2&productFormat=GML",
+				"DGN" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T2&productFormat=DGN",
+				"DWG" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T2&productFormat=DWG",
+				"TIFF" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T2&productFormat=TIFF"
+			}
+		},
+		{
+			"type" : "Feature",
+			"geometry" : {
+				"type" : "Polygon",
+				"coordinates" : [
+					[
+						[ 114.261780443, 22.571833028 ],
+						[ 114.2617142478, 22.4634686593 ],
+						[ 114.4074531789, 22.4633261571 ],
+						[ 114.4076330421, 22.5716897713 ],
+						[ 114.261780443, 22.571833028 ]
+					]
+				]
+			},
+			"properties" : {
+				"OBJECTID" : 3,
+				"SHEETNO" : "4",
+				"Shape_Length" : 54000,
+				"Shape_Area" : 180000000,
+				"REVISIONDATE" : "30/10/2026",
+				"FGDB" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T4&productFormat=FGDB",
+				"GML" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T4&productFormat=GML",
+				"DGN" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T4&productFormat=DGN",
+				"DWG" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T4&productFormat=DWG",
+				"TIFF" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T4&productFormat=TIFF"
+			}
+		},
+		{
+			"type" : "Feature",
+			"geometry" : {
+				"type" : "Polygon",
+				"coordinates" : [
+					[
+						[ 114.4076330421, 22.5716897713 ],
+						[ 114.4074531789, 22.4633261571 ],
+						[ 114.5531904019, 22.4630520016 ],
+						[ 114.5534839272, 22.571414158 ],
+						[ 114.4076330421, 22.5716897713 ]
+					]
+				]
+			},
+			"properties" : {
+				"OBJECTID" : 4,
+				"SHEETNO" : "17",
+				"Shape_Length" : 54000,
+				"Shape_Area" : 180000000,
+				"REVISIONDATE" : "30/10/2026",
+				"FGDB" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T17&productFormat=FGDB",
+				"GML" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T17&productFormat=GML",
+				"DGN" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T17&productFormat=DGN",
+				"DWG" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T17&productFormat=DWG",
+				"TIFF" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T17&productFormat=TIFF"
+			}
+		},
+		{
+			"type" : "Feature",
+			"geometry" : {
+				"type" : "Polygon",
+				"coordinates" : [
+					[
+						[ 113.9702356023, 22.4633586903 ],
+						[ 113.9703957556, 22.3549934713 ],
+						[ 114.1160218731, 22.3551136336 ],
+						[ 114.1159746939, 22.4634795038 ],
+						[ 113.9702356023, 22.4633586903 ]
+					]
+				]
+			},
+			"properties" : {
+				"OBJECTID" : 5,
+				"SHEETNO" : "6",
+				"Shape_Length" : 54000,
+				"Shape_Area" : 180000000,
+				"REVISIONDATE" : "30/10/2026",
+				"FGDB" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T6&productFormat=FGDB",
+				"GML" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T6&productFormat=GML",
+				"DGN" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T6&productFormat=DGN",
+				"DWG" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T6&productFormat=DWG",
+				"TIFF" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T6&productFormat=TIFF"
+			}
+		},
+		{
+			"type" : "Feature",
+			"geometry" : {
+				"type" : "Polygon",
+				"coordinates" : [
+					[
+						[ 114.2617142478, 22.4634686593 ],
+						[ 114.2616484513, 22.3551028402 ],
+						[ 114.4072744089, 22.3549610914 ],
+						[ 114.4074531789, 22.4633261571 ],
+						[ 114.2617142478, 22.4634686593 ]
+					]
+				]
+			},
+			"properties" : {
+				"OBJECTID" : 6,
+				"SHEETNO" : "8",
+				"Shape_Length" : 54000,
+				"Shape_Area" : 180000000,
+				"REVISIONDATE" : "30/10/2026",
+				"FGDB" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T8&productFormat=FGDB",
+				"GML" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T8&productFormat=GML",
+				"DGN" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T8&productFormat=DGN",
+				"DWG" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T8&productFormat=DWG",
+				"TIFF" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T8&productFormat=TIFF"
+			}
+		},
+		{
+			"type" : "Feature",
+			"geometry" : {
+				"type" : "Polygon",
+				"coordinates" : [
+					[
+						[ 114.4074531789, 22.4633261571 ],
+						[ 114.4072744089, 22.3549610914 ],
+						[ 114.5528986642, 22.3546883915 ],
+						[ 114.5531904019, 22.4630520016 ],
+						[ 114.4074531789, 22.4633261571 ]
+					]
+				]
+			},
+			"properties" : {
+				"OBJECTID" : 7,
+				"SHEETNO" : "18",
+				"Shape_Length" : 54000,
+				"Shape_Area" : 180000000,
+				"REVISIONDATE" : "30/10/2026",
+				"FGDB" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T18&productFormat=FGDB",
+				"GML" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T18&productFormat=GML",
+				"DGN" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T18&productFormat=DGN",
+				"DWG" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T18&productFormat=DWG",
+				"TIFF" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T18&productFormat=TIFF"
+			}
+		},
+		{
+			"type" : "Feature",
+			"geometry" : {
+				"type" : "Polygon",
+				"coordinates" : [
+					[
+						[ 113.8247711805, 22.354742357 ],
+						[ 113.8250426235, 22.2463770436 ],
+						[ 113.970554922, 22.2466268065 ],
+						[ 113.9703957556, 22.3549934713 ],
+						[ 113.8247711805, 22.354742357 ]
+					]
+				]
+			},
+			"properties" : {
+				"OBJECTID" : 8,
+				"SHEETNO" : "9",
+				"Shape_Length" : 54000,
+				"Shape_Area" : 180000000,
+				"REVISIONDATE" : "30/10/2026",
+				"FGDB" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T9&productFormat=FGDB",
+				"GML" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T9&productFormat=GML",
+				"DGN" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T9&productFormat=DGN",
+				"DWG" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T9&productFormat=DWG",
+				"TIFF" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T9&productFormat=TIFF"
+			}
+		},
+		{
+			"type" : "Feature",
+			"geometry" : {
+				"type" : "Polygon",
+				"coordinates" : [
+					[
+						[ 114.2616484513, 22.3551028402 ],
+						[ 114.2615830522, 22.2467355762 ],
+						[ 114.4070967283, 22.2465945796 ],
+						[ 114.4072744089, 22.3549610914 ],
+						[ 114.2616484513, 22.3551028402 ]
+					]
+				]
+			},
+			"properties" : {
+				"OBJECTID" : 9,
+				"SHEETNO" : "12",
+				"Shape_Length" : 54000,
+				"Shape_Area" : 180000000,
+				"REVISIONDATE" : "30/10/2026",
+				"FGDB" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T12&productFormat=FGDB",
+				"GML" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T12&productFormat=GML",
+				"DGN" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T12&productFormat=DGN",
+				"DWG" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T12&productFormat=DWG",
+				"TIFF" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T12&productFormat=TIFF"
+			}
+		},
+		{
+			"type" : "Feature",
+			"geometry" : {
+				"type" : "Polygon",
+				"coordinates" : [
+					[
+						[ 113.8250426235, 22.2463770436 ],
+						[ 113.8253123932, 22.1380102879 ],
+						[ 113.9707131047, 22.1382587014 ],
+						[ 113.970554922, 22.2466268065 ],
+						[ 113.8250426235, 22.2463770436 ]
+					]
+				]
+			},
+			"properties" : {
+				"OBJECTID" : 11,
+				"SHEETNO" : "13",
+				"Shape_Length" : 54000,
+				"Shape_Area" : 180000000,
+				"REVISIONDATE" : "30/10/2026",
+				"FGDB" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T13&productFormat=FGDB",
+				"GML" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T13&productFormat=GML",
+				"DGN" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T13&productFormat=DGN",
+				"DWG" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T13&productFormat=DWG",
+				"TIFF" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T13&productFormat=TIFF"
+			}
+		},
+		{
+			"type" : "Feature",
+			"geometry" : {
+				"type" : "Polygon",
+				"coordinates" : [
+					[
+						[ 113.970554922, 22.2466268065 ],
+						[ 113.9707131047, 22.1382587014 ],
+						[ 114.116115348, 22.1383775643 ],
+						[ 114.1160687575, 22.2467463186 ],
+						[ 113.970554922, 22.2466268065 ]
+					]
+				]
+			},
+			"properties" : {
+				"OBJECTID" : 12,
+				"SHEETNO" : "14",
+				"Shape_Length" : 54000,
+				"Shape_Area" : 180000000,
+				"REVISIONDATE" : "30/10/2026",
+				"FGDB" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T14&productFormat=FGDB",
+				"GML" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T14&productFormat=GML",
+				"DGN" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T14&productFormat=DGN",
+				"DWG" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T14&productFormat=DWG",
+				"TIFF" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T14&productFormat=TIFF"
+			}
+		},
+		{
+			"type" : "Feature",
+			"geometry" : {
+				"type" : "Polygon",
+				"coordinates" : [
+					[
+						[ 114.2615830522, 22.2467355762 ],
+						[ 114.2615180489, 22.1383668728 ],
+						[ 114.4069201334, 22.1382266274 ],
+						[ 114.4070967283, 22.2465945796 ],
+						[ 114.2615830522, 22.2467355762 ]
+					]
+				]
+			},
+			"properties" : {
+				"OBJECTID" : 13,
+				"SHEETNO" : "16",
+				"Shape_Length" : 54000,
+				"Shape_Area" : 180000000,
+				"REVISIONDATE" : "30/10/2026",
+				"FGDB" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T16&productFormat=FGDB",
+				"GML" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T16&productFormat=GML",
+				"DGN" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T16&productFormat=DGN",
+				"DWG" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T16&productFormat=DWG",
+				"TIFF" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T16&productFormat=TIFF"
+			}
+		},
+		{
+			"type" : "Feature",
+			"geometry" : {
+				"type" : "Polygon",
+				"coordinates" : [
+					[
+						[ 113.8244980583, 22.4631062226 ],
+						[ 113.8247711805, 22.354742357 ],
+						[ 113.9703957556, 22.3549934713 ],
+						[ 113.9702356023, 22.4633586903 ],
+						[ 113.8244980583, 22.4631062226 ]
+					]
+				]
+			},
+			"properties" : {
+				"OBJECTID" : 15,
+				"SHEETNO" : "5",
+				"Shape_Length" : 54000,
+				"Shape_Area" : 180000000,
+				"REVISIONDATE" : "30/10/2026",
+				"FGDB" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T5&productFormat=FGDB",
+				"GML" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T5&productFormat=GML",
+				"DGN" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T5&productFormat=DGN",
+				"DWG" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T5&productFormat=DWG",
+				"TIFF" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T5&productFormat=TIFF"
+			}
+		},
+		{
+			"type" : "Feature",
+			"geometry" : {
+				"type" : "Polygon",
+				"coordinates" : [
+					[
+						[ 113.9703957556, 22.3549934713 ],
+						[ 113.970554922, 22.2466268065 ],
+						[ 114.1160687575, 22.2467463186 ],
+						[ 114.1160218731, 22.3551136336 ],
+						[ 113.9703957556, 22.3549934713 ]
+					]
+				]
+			},
+			"properties" : {
+				"OBJECTID" : 16,
+				"SHEETNO" : "10",
+				"Shape_Length" : 54000,
+				"Shape_Area" : 180000000,
+				"REVISIONDATE" : "30/10/2026",
+				"FGDB" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T10&productFormat=FGDB",
+				"GML" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T10&productFormat=GML",
+				"DGN" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T10&productFormat=DGN",
+				"DWG" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T10&productFormat=DWG",
+				"TIFF" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T10&productFormat=TIFF"
+			}
+		},
+		{
+			"type" : "Feature",
+			"geometry" : {
+				"type" : "Polygon",
+				"coordinates" : [
+					[
+						[ 114.1159272187, 22.5718439237 ],
+						[ 114.1159746939, 22.4634795038 ],
+						[ 114.2617142478, 22.4634686593 ],
+						[ 114.261780443, 22.571833028 ],
+						[ 114.1159272187, 22.5718439237 ]
+					]
+				]
+			},
+			"properties" : {
+				"OBJECTID" : 17,
+				"SHEETNO" : "3",
+				"Shape_Length" : 54000,
+				"Shape_Area" : 180000000,
+				"REVISIONDATE" : "30/10/2026",
+				"FGDB" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T3&productFormat=FGDB",
+				"GML" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T3&productFormat=GML",
+				"DGN" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T3&productFormat=DGN",
+				"DWG" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T3&productFormat=DWG",
+				"TIFF" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T3&productFormat=TIFF"
+			}
+		},
+		{
+			"type" : "Feature",
+			"geometry" : {
+				"type" : "Polygon",
+				"coordinates" : [
+					[
+						[ 114.1159746939, 22.4634795038 ],
+						[ 114.1160218731, 22.3551136336 ],
+						[ 114.2616484513, 22.3551028402 ],
+						[ 114.2617142478, 22.4634686593 ],
+						[ 114.1159746939, 22.4634795038 ]
+					]
+				]
+			},
+			"properties" : {
+				"OBJECTID" : 18,
+				"SHEETNO" : "7",
+				"Shape_Length" : 54000,
+				"Shape_Area" : 180000000,
+				"REVISIONDATE" : "30/10/2026",
+				"FGDB" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T7&productFormat=FGDB",
+				"GML" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T7&productFormat=GML",
+				"DGN" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T7&productFormat=DGN",
+				"DWG" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T7&productFormat=DWG",
+				"TIFF" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T7&productFormat=TIFF"
+			}
+		},
+		{
+			"type" : "Feature",
+			"geometry" : {
+				"type" : "Polygon",
+				"coordinates" : [
+					[
+						[ 114.1160218731, 22.3551136336 ],
+						[ 114.1160687575, 22.2467463186 ],
+						[ 114.2615830522, 22.2467355762 ],
+						[ 114.2616484513, 22.3551028402 ],
+						[ 114.1160218731, 22.3551136336 ]
+					]
+				]
+			},
+			"properties" : {
+				"OBJECTID" : 19,
+				"SHEETNO" : "11",
+				"Shape_Length" : 54000,
+				"Shape_Area" : 180000000,
+				"REVISIONDATE" : "30/10/2026",
+				"FGDB" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T11&productFormat=FGDB",
+				"GML" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T11&productFormat=GML",
+				"DGN" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T11&productFormat=DGN",
+				"DWG" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T11&productFormat=DWG",
+				"TIFF" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T11&productFormat=TIFF"
+			}
+		},
+		{
+			"type" : "Feature",
+			"geometry" : {
+				"type" : "Polygon",
+				"coordinates" : [
+					[
+						[ 114.1160687575, 22.2467463186 ],
+						[ 114.116115348, 22.1383775643 ],
+						[ 114.2615180489, 22.1383668728 ],
+						[ 114.2615830522, 22.2467355762 ],
+						[ 114.1160687575, 22.2467463186 ]
+					]
+				]
+			},
+			"properties" : {
+				"OBJECTID" : 20,
+				"SHEETNO" : "15",
+				"Shape_Length" : 54000,
+				"Shape_Area" : 180000000,
+				"REVISIONDATE" : "30/10/2026",
+				"FGDB" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T15&productFormat=FGDB",
+				"GML" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T15&productFormat=GML",
+				"DGN" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T15&productFormat=DGN",
+				"DWG" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T15&productFormat=DWG",
+				"TIFF" : "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=iB20000&sheetName=T15&productFormat=TIFF"
+			}
+		}
+	]
+}

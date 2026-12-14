@@ -1,0 +1,52 @@
+[package]
+name = "hkgeotiles-tool"
+version = "5.0.0"
+edition = "2024"
+description = "HK Geotiles Tool — standalone Rust tile builder for Hong Kong LandsD / CSDI map sources"
+license = "MIT"
+default-run = "hkgeotiles"
+
+[[bin]]
+name = "hkgeotiles"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+base64 = "0.22"
+clap = { version = "4", features = ["derive"] }
+flate2 = "1"
+hex = "0.4"
+image = { version = "0.25", default-features = false, features = ["png", "webp", "jpeg"] }
+mime_guess = "2"
+open = "5"
+parking_lot = "0.12"
+proj4rs = "0.3"
+rayon = "1"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "json"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+rust-embed = "8"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+tiff = "0.11"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
+tower-http = { version = "0.6", features = ["set-header"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+webpki-roots = "1"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+fs4 = { version = "0.13", features = ["sync"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+chrono-tz = { version = "0.10", default-features = false }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
