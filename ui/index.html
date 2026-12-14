@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HKGeotiles Tool</title>
+<link rel="icon" href="/ui/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/ui/vendor/maplibre-gl.css">
+<link rel="stylesheet" href="/ui/app.css">
+<script src="/ui/vendor/maplibre-gl.js" defer></script>
+<script src="/ui/app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo" aria-hidden="true">◳</span><b>HKGeotiles Tool</b><span id="version" class="muted"></span></div>
+  <div class="job-pill" id="job-pill" data-state="idle"><span class="dot"></span><span id="job-pill-text" data-t="待命|Idle"></span></div>
+  <div class="top-actions">
+    <label class="mini"><span data-t="底圖|Basemap"></span>
+      <select id="basemap">
+        <option value="landsd" data-t="地政總署地形圖|LandsD topographic"></option>
+        <option value="landsd-img" data-t="地政總署影像|LandsD imagery"></option>
+        <option value="osm">OpenStreetMap</option>
+        <option value="none" data-t="無（離線）|None (offline)"></option>
+      </select></label>
+    <button id="lang" class="ghost" title="Language">EN</button>
+    <button id="theme" class="ghost" title="Theme" aria-label="Theme">◐</button>
+  </div>
+</header>
+
+<main class="layout">
+<aside class="side">
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-tab="source" class="active"><span class="num">1</span><span data-t="圖源|Source"></span></button>
+    <button role="tab" data-tab="output"><span class="num">2</span><span data-t="輸出|Output"></span></button>
+    <button role="tab" data-tab="tools"><span class="num">3</span><span data-t="工具|Tools"></span></button>
+  </nav>
+
+  <div class="panes">
+  <!-- ============================== SOURCE ============================== -->
+  <section class="pane active" data-pane="source">
+    <label class="field"><span data-t="圖源類型|Source type"></span>
+      <select data-k="source" id="source">
+        <optgroup data-tl="航空照片／正射影像|Aerial / orthophotos">
+          <option value="ortho37" data-t="DOP5000 / DOP5000-1982 / TDOP 正射影像|DOP5000 / DOP5000-1982 / TDOP orthophotos"></option>
+          <option value="dop">DOP1000 · 1963 / 1976 / 1982</option>
+        </optgroup>
+        <optgroup data-tl="地圖|Maps">
+          <option value="survey" data-t="舊測量圖 Old Survey Sheets|Old survey sheets"></option>
+          <option value="old600">OLD600 · 1922 / 1935</option>
+          <option value="historical" data-t="歷史地圖 GeoTIFF 下載包|Historical map packages"></option>
+          <option value="ib1000">iB1000</option>
+          <option value="ib5000">iB5000</option>
+          <option value="ib10000">iB10000</option>
+          <option value="ib20000">iB20000</option>
+        </optgroup>
+        <optgroup data-tl="本機|Local">
+          <option value="local" data-t="本機 GeoTIFF · 檔案或資料夾|Local GeoTIFF files / folders"></option>
+        </optgroup>
+      </select>
+    </label>
+
+    <!-- Orthophoto -->
+    <div data-show="ortho37">
+      <fieldset class="chips"><legend data-t="產品（可多選）|Products (multi-select)"></legend>
+        <label><input type="checkbox" data-k="ortho_products" value="DOP5000">DOP5000 · 0.20 m</label>
+        <label><input type="checkbox" data-k="ortho_products" value="DOP5000-1982">DOP5000-1982 · 0.30 m</label>
+        <label><input type="checkbox" data-k="ortho_products" value="TDOP">TDOP · 0.25 m</label>
+      </fieldset>
+      <div class="row2">
+        <label class="field"><span data-t="每產品圖幅上限|Sheets per product"></span><input type="number" min="0" data-k="ortho_limit"></label>
+        <label class="field"><span data-t="圖層命名|Layer naming"></span>
+          <select data-k="ortho_naming"><option value="source" data-t="產品＋發布年|Product + release year"></option><option value="custom" data-t="自訂前綴＋產品＋年|Custom prefix + product + year"></option></select></label>
+      </div>
+      <label class="field"><span data-t="指定圖幅（地圖點選或輸入）|Sheets (click map or type)"></span><input data-k="ortho_sheets" data-sheets></label>
+      <label class="field bbox"><span data-t="WGS84 範圍（可留空）|WGS84 bbox (optional)"></span><span class="inline"><input data-k="ortho_bbox" data-bbox placeholder="west,south,east,north"><button class="ghost draw" type="button" data-t="畫框|Draw"></button></span></label>
+      <label class="check"><input type="checkbox" data-k="ortho_convert"><span data-t="下載後生成 XYZ／MBTiles|Render tiles after download"></span></label>
+    </div>
+
+    <!-- DOP1000 -->
+    <div data-show="dop">
+      <fieldset class="chips"><legend data-t="年份|Years"></legend>
+        <label><input type="checkbox" data-k="years" value="1963">1963</label>
+        <label><input type="checkbox" data-k="years" value="1976">1976</label>
+        <label><input type="checkbox" data-k="years" value="1982">1982</label>
+      </fieldset>
+      <div class="row2">
+        <label class="field"><span data-t="影像版本|Variant"></span><select data-k="variant"><option value="P" data-t="P · 純影像（建議）|P · plain (recommended)"></option><option value="G" data-t="G · 方格網|G · with grid"></option></select></label>
+        <label class="field"><span data-t="每年圖幅上限|Sheets per year"></span><input type="number" min="0" data-k="limit"></label>
+      </div>
+      <label class="field bbox"><span data-t="WGS84 範圍（可留空）|WGS84 bbox (optional)"></span><span class="inline"><input data-k="bbox" data-bbox placeholder="west,south,east,north"><button class="ghost draw" type="button" data-t="畫框|Draw"></button></span></label>
+      <p class="hint" data-t="DOP1000 圖幅由 CSDI 即時查詢，按「預覽」後顯示於地圖。|DOP1000 sheets are queried live from CSDI and appear on the map after Preview."></p>
+    </div>
+
+    <!-- Survey -->
+    <div data-show="survey">
+      <label class="field"><span data-t="索引系列|Index series"></span>
+        <select data-k="survey_catalog" id="survey_catalog">
+          <option value="hp1c-v34" data-t="HP1C 多年份（三組索引）|HP1C multi-year (3 indexes)"></option>
+          <option value="combined-v31" data-t="T600 + T1200 組合|T600 + T1200 composite"></option>
+          <option value="old600">1:600 · OLD600</option>
+          <option value="t600-supplied">1:600 · T600</option>
+          <option value="t1200">1:1,200 · T1200</option>
+          <option value="t1200-contour" data-t="1:1,200 · T1200 等高線版|1:1,200 · T1200 contour"></option>
+          <option value="t1200-detail" data-t="1:1,200 · T1200 詳圖版|1:1,200 · T1200 detail"></option>
+          <option value="hp1c-60">1:1,000 · HP1C 1960–70s</option>
+          <option value="hp1c-80">1:1,000 · HP1C 1980–90s</option>
+          <option value="hp1c-2000">1:1,000 · HP1C 2000+</option>
+        </select></label>
+      <div class="row2" data-show-catalog="combined-v31">
+        <label class="field"><span data-t="圖層輸出|Layers"></span><select data-k="v31_mode"><option value="combined" data-t="合成一層|One composite layer"></option><option value="separate" data-t="T600、T1200 各一層|T600 and T1200 separately"></option></select></label>
+        <label class="field"><span data-t="重疊優先|Overlap priority"></span><select data-k="v31_priority"><option value="latest" data-t="最新版本年優先|Latest edition first"></option><option value="t600" data-t="T600 優先|T600 first"></option></select></label>
+        <label class="field"><span data-t="年份範圍|Years"></span><select data-k="v31_yearmode"><option value="selected" data-t="勾選年份|Selected years"></option><option value="all" data-t="全部年份|All years"></option></select></label>
+      </div>
+      <div class="row2" data-show-catalog="hp1c-v34">
+        <label class="field"><span data-t="圖層輸出|Layers"></span><select data-k="hp1c_mode"><option value="combined" data-t="混合年份一層|One mixed-year layer"></option><option value="separate-years" data-t="每版本年一層|One layer per year"></option></select></label>
+        <label class="field"><span data-t="年份範圍|Years"></span><select data-k="hp1c_yearmode"><option value="selected" data-t="勾選年份|Selected years"></option><option value="all" data-t="全部年份|All years"></option></select></label>
+      </div>
+      <fieldset class="chips years" id="survey-years"><legend data-t="版本年（可多選）|Edition years (multi-select)"></legend><div class="chip-box"></div></fieldset>
+      <div class="row2">
+        <label class="field"><span data-t="每年圖幅上限|Sheets per year"></span><input type="number" min="0" data-k="survey_limit"></label>
+        <label class="field"><span data-t="圖層命名|Layer naming"></span><select data-k="survey_naming"><option value="year" data-t="系列＋版本年|Series + year"></option><option value="custom" data-t="自訂名稱＋系列＋年|Custom + series + year"></option></select></label>
+      </div>
+      <label class="field"><span data-t="指定圖幅（地圖點選或輸入）|Sheets (click map or type)"></span><input data-k="survey_sheets" data-sheets></label>
+      <label class="field bbox"><span data-t="WGS84 範圍（可留空）|WGS84 bbox (optional)"></span><span class="inline"><input data-k="survey_bbox" data-bbox placeholder="west,south,east,north"><button class="ghost draw" type="button" data-t="畫框|Draw"></button></span></label>
+      <label class="check"><input type="checkbox" data-k="survey_convert"><span data-t="下載後生成圖層|Render tiles after download"></span></label>
+      <label class="check"><input type="checkbox" data-k="survey_clip"><span data-t="只保留有效地圖範圍（索引裁框＋唯一像素接縫）|Clip to neatline (index footprint, seamless ownership)"></span></label>
+      <label class="field"><span data-t="外框額外內縮（像素，建議 0）|Extra border inset (px, 0 recommended)"></span><input type="number" min="0" max="500" data-k="survey_border_px"></label>
+      <label class="check"><input type="checkbox" data-k="survey_skip_invalid"><span data-t="已核對：略過索引異常圖幅|Reviewed: skip sheets with index anomalies"></span></label>
+    </div>
+
+    <!-- OLD600 -->
+    <div data-show="old600">
+      <fieldset class="chips"><legend data-t="版本年份|Edition years"></legend>
+        <label><input type="checkbox" data-k="old600_years" value="1922">1922</label>
+        <label><input type="checkbox" data-k="old600_years" value="1935">1935</label>
+      </fieldset>
+      <label class="field"><span data-t="每年圖幅上限|Sheets per year"></span><input type="number" min="0" data-k="old600_limit"></label>
+      <label class="field"><span data-t="指定圖幅（地圖點選或輸入）|Sheets (click map or type)"></span><input data-k="old600_sheets" data-sheets></label>
+      <label class="field bbox"><span data-t="WGS84 範圍（可留空）|WGS84 bbox (optional)"></span><span class="inline"><input data-k="old600_bbox" data-bbox placeholder="west,south,east,north"><button class="ghost draw" type="button" data-t="畫框|Draw"></button></span></label>
+      <label class="check"><input type="checkbox" data-k="old600_convert"><span data-t="下載後合併生成同年圖層|Render one layer per year"></span></label>
+      <label class="check"><input type="checkbox" data-k="old600_clip"><span data-t="只保留有效地圖範圍|Clip to neatline"></span></label>
+      <label class="field"><span data-t="外框額外內縮（像素）|Extra border inset (px)"></span><input type="number" min="0" max="500" data-k="old600_border_px"></label>
+    </div>
+
+    <!-- iB -->
+    <div data-show="ib1000 ib5000 ib10000 ib20000">
+      <label class="field"><span data-t="圖幅上限|Sheet limit"></span><input type="number" min="0" data-k="ib_limit"></label>
+      <label class="field"><span data-t="指定圖幅（地圖點選或輸入）|Sheets (click map or type)"></span><input data-k="ib_sheets" data-sheets></label>
+      <label class="field bbox"><span data-t="WGS84 範圍（可留空）|WGS84 bbox (optional)"></span><span class="inline"><input data-k="ib_bbox" data-bbox placeholder="west,south,east,north"><button class="ghost draw" type="button" data-t="畫框|Draw"></button></span></label>
+      <label class="check"><input type="checkbox" data-k="ib_convert"><span data-t="下載後生成 XYZ／MBTiles|Render tiles after download"></span></label>
+    </div>
+
+    <!-- Historical -->
+    <div data-show="historical">
+      <input class="filter" id="hist-filter" type="search" data-tp="篩選…|Filter…">
+      <div class="list" id="historical-list"></div>
+      <label class="field"><span data-t="清單處理方式|Layout"></span><select data-k="historical_layout"><option value="separate" data-t="逐幅處理 · 每檔一層|Separate · one layer per file"></option><option value="merged" data-t="合併 · 每包一層|Merged · one layer per package"></option></select></label>
+      <label class="check"><input type="checkbox" data-k="historical_convert"><span data-t="下載後生成 XYZ 圖磚|Render tiles after download"></span></label>
+    </div>
+
+    <!-- Local -->
+    <div data-show="local">
+      <label class="field"><span data-t="本機圖源（每行一個檔案或資料夾）|Local sources (one file or folder per line)"></span>
+        <textarea data-k="local_paths" data-lines rows="3" spellcheck="false"></textarea></label>
+      <div class="btns"><button type="button" class="ghost" data-browse="local_paths" data-browse-mode="append" data-t="瀏覽…|Browse…"></button><button type="button" class="ghost" id="local-scan" data-t="檢查並顯示於地圖|Scan & show on map"></button></div>
+      <div class="row2">
+        <label class="field"><span data-t="分組方式|Grouping"></span><select data-k="local_layout">
+          <option value="auto" data-t="自動分組（建議）|Auto (recommended)"></option><option value="separate" data-t="逐檔 · 每檔一層|Separate · one layer per file"></option>
+          <option value="merged" data-t="全部合併|Merge all"></option><option value="legacy" data-t="固定工作名稱|Fixed work name (legacy)"></option></select></label>
+        <label class="field"><span data-t="命名|Naming"></span><select data-k="local_naming"><option value="filename" data-t="檔名／DOP 系列|File name / DOP series"></option><option value="custom" data-t="自訂名稱|Custom name"></option></select></label>
+      </div>
+      <label class="field"><span data-t="未標示 P／G 的 DOP1000 資料夾|DOP1000 folders without P/G"></span><select data-k="dop_unknown_variant">
+        <option value="separate" data-t="不猜測 · 逐檔處理（建議）|Don't guess · separate (recommended)"></option><option value="P" data-t="全為 P 純影像|All P (plain)"></option><option value="G" data-t="全為 G 方格網|All G (grid)"></option></select></label>
+      <label class="field"><span data-t="合併工作名稱|Merged work name"></span><input data-k="layer_name"></label>
+      <div class="list small" id="local-list"></div>
+    </div>
+
+    <div class="btns" data-show="ortho37 survey old600">
+      <button type="button" id="refresh-index" class="ghost" data-t="更新官方索引|Refresh official index"></button>
+    </div>
+  </section>
+
+  <!-- ============================== OUTPUT ============================== -->
+  <section class="pane" data-pane="output">
+    <label class="field"><span data-t="工作資料夾|Work folder"></span>
+      <span class="inline"><input data-k="work" spellcheck="false"><button type="button" class="ghost" data-browse="work" data-browse-mode="dir" data-t="瀏覽…|Browse…"></button></span></label>
+    <label class="field"><span data-t="圖層／MBTiles 名稱（不含 Zoom）|Layer / MBTiles name (no zoom suffix)"></span><input data-k="mbtiles_name"></label>
+
+    <h3 data-t="Zoom 範圍|Zoom range"></h3>
+    <div class="zoom">
+      <label class="field"><span>Min</span><input type="number" min="0" max="22" data-k="zmin"></label>
+      <div class="zoom-bar" id="zoom-bar" aria-hidden="true"></div>
+      <label class="field"><span>Max</span><input type="number" min="0" max="22" data-k="zmax"></label>
+    </div>
+    <p class="hint" id="zoom-hint"></p>
+    <div class="row2">
+      <label class="field"><span data-t="Zoom 分批|Zoom batches"></span><select data-k="zoom_batch_mode">
+        <option value="single" data-t="單一範圍 · 一個 MBTiles|Single range · one MBTiles"></option><option value="per-level" data-t="每級一批|One batch per level"></option><option value="custom" data-t="自訂分組|Custom groups"></option></select></label>
+      <label class="field" data-show-batch="custom"><span data-t="分組（逗號分隔）|Groups (comma separated)"></span><input data-k="zoom_batch_ranges" placeholder="10-18, 19, 20"></label>
+    </div>
+
+    <h3 data-t="品質|Quality"></h3>
+    <div class="row2">
+      <label class="field"><span data-t="重採樣|Resampling"></span><select data-k="resampling">
+        <option value="auto" data-t="自動（建議）|Auto (recommended)"></option><option value="average" data-t="Average · 縮小抗鋸齒|Average · anti-aliased"></option><option value="lanczos" data-t="Lanczos · 較銳利|Lanczos · sharper"></option>
+        <option value="cubic" data-t="Cubic · 平衡|Cubic · balanced"></option><option value="bilinear" data-t="Bilinear · 柔和|Bilinear · soft"></option><option value="nearest" data-t="Nearest · 不平滑|Nearest · no smoothing"></option><option value="legacy" data-t="舊版相容|Legacy"></option></select></label>
+      <label class="field"><span data-t="銳化|Sharpen"></span><select data-k="sharpen"><option value="light" data-t="輕度|Light"></option><option value="off" data-t="關閉|Off"></option></select></label>
+      <label class="field"><span data-t="圖磚格式|Tile format"></span><select data-k="tile_format"><option value="png" data-t="PNG · 無損|PNG · lossless"></option><option value="webp" data-t="WebP · 無損|WebP · lossless"></option></select></label>
+      <label class="field"><span data-t="轉磚 workers|Tile workers"></span><select data-k="tile_workers" data-num><option value="1">1</option><option value="2">2</option><option value="4">4</option><option value="8">8</option></select></label>
+    </div>
+    <label class="check"><input type="checkbox" data-k="mbtiles"><span data-t="完成後自動打包 MBTiles|Pack MBTiles after rendering"></span></label>
+
+    <details>
+      <summary data-t="進階設定|Advanced"></summary>
+      <div class="row2">
+        <label class="field"><span data-t="同時下載數量|Download workers"></span><input type="number" min="1" max="4" data-k="dl_workers"></label>
+        <label class="field"><span data-t="估算每磚 KiB|Estimate KiB / tile"></span><input type="number" min="1" data-k="estimate_tile_kib"></label>
+        <label class="field"><span data-t="每圖層圖磚安全上限|Max tile candidates / layer"></span><input type="number" min="1" data-k="max_candidates"></label>
+      </div>
+      <label class="check"><input type="checkbox" data-k="hk80"><span data-t="缺少 CRS 時採用 HK80 (EPSG:2326)|Assume HK80 (EPSG:2326) when CRS is missing"></span></label>
+      <label class="field"><span data-t="自訂有效範圍 GeoJSON（HK80，選填）|Custom cutlines GeoJSON (HK80, optional)"></span>
+        <span class="inline"><input data-k="master_cutlines" spellcheck="false"><button type="button" class="ghost" data-browse="master_cutlines" data-browse-mode="file" data-t="瀏覽…|Browse…"></button></span></label>
+      <div class="btns"><button type="button" class="ghost" id="export-cfg" data-t="匯出設定 JSON|Export settings JSON"></button><button type="button" class="ghost" id="import-cfg" data-t="匯入設定|Import settings"></button><button type="button" class="ghost" id="reset-cfg" data-t="重設|Reset"></button></div>
+      <input type="file" id="import-file" accept=".json,application/json" hidden>
+    </details>
+
+    <h3 data-t="輸出檔案|Outputs"></h3>
+    <div class="btns"><button type="button" class="ghost" id="outputs-refresh" data-t="重新整理|Refresh"></button><button type="button" class="ghost" id="open-work" data-t="開啟資料夾|Open folder"></button></div>
+    <div class="list" id="outputs"></div>
+  </section>
+
+  <!-- ============================== TOOLS ============================== -->
+  <section class="pane" data-pane="tools">
+    <details open>
+      <summary data-t="單一圖磚品質測試|Single-tile quality test"></summary>
+      <p class="hint" data-t="以已下載快取或本機圖源，為同一圖磚生成 6 種重採樣 × 2 種銳化樣本。不下載、不改動正式輸出。|Renders one tile with 6 resampling × 2 sharpen presets from cached/local inputs. No downloads; production output untouched."></p>
+      <div class="row3">
+        <label class="field"><span>Z</span><input type="number" min="0" max="22" data-k="test_z"></label>
+        <label class="field"><span>X</span><input type="number" min="0" data-k="test_x" data-null></label>
+        <label class="field"><span>Y</span><input type="number" min="0" data-k="test_y" data-null></label>
+      </div>
+      <div class="btns"><button type="button" class="ghost" id="pick-tile" data-t="在地圖點選圖磚|Pick tile on map"></button><button type="button" id="quality-run" data-t="生成品質樣本|Run quality test"></button></div>
+    </details>
+
+    <details>
+      <summary data-t="舊市區／市鎮圖外圍裁邊|Town map margin crop"></summary>
+      <p class="hint" data-t="只裁外圍白邊及底部色條，建立新的 GeoTIFF 副本；原圖不改寫。請逐邊核對。|Crops the outer white margin / bottom colour strip into a new GeoTIFF copy. The original is never modified—verify every edge."></p>
+      <label class="field"><span data-t="地區及版本|Area & edition"></span><select id="town-edition"><option value="" data-t="（選填）|(optional)"></option></select></label>
+      <label class="field"><span data-t="原始 GeoTIFF|Source GeoTIFF"></span>
+        <span class="inline"><input id="crop-src" spellcheck="false"><button type="button" class="ghost" data-browse="#crop-src" data-browse-mode="file" data-t="瀏覽…|Browse…"></button></span></label>
+      <div class="btns"><button type="button" class="ghost" id="crop-load" data-t="載入預覽|Load preview"></button><button type="button" class="ghost" id="crop-suggest" disabled data-t="偵測邊界建議|Suggest border"></button></div>
+      <div class="crop-wrap" id="crop-wrap" hidden><canvas id="crop-canvas"></canvas></div>
+      <div class="row4">
+        <label class="field"><span data-t="左|Left"></span><input type="number" min="0" id="crop-l"></label>
+        <label class="field"><span data-t="上|Top"></span><input type="number" min="0" id="crop-t"></label>
+        <label class="field"><span data-t="右|Right"></span><input type="number" min="0" id="crop-r"></label>
+        <label class="field"><span data-t="下|Bottom"></span><input type="number" min="0" id="crop-b"></label>
+      </div>
+      <p class="hint" id="crop-info"></p>
+      <button type="button" id="crop-run" disabled data-t="建立裁邊 GeoTIFF 副本|Create cropped copy"></button>
+    </details>
+
+    <details>
+      <summary data-t="MBTiles 預覽與分享|MBTiles preview & sharing"></summary>
+      <p class="hint" data-t="在「輸出」頁點選檔案即可疊加於地圖。如需讓 QGIS 或同網絡裝置讀取，請在終端機執行：|Click a file in Outputs to overlay it on the map. To share with QGIS or LAN devices, run:"></p>
+      <pre class="code">hkgeotiles serve-mbtiles &lt;file.mbtiles&gt; --port 8766 --lan</pre>
+      <p class="hint" data-t="目前疊加圖層的 XYZ 網址（可加入 QGIS「XYZ Tiles」）：|XYZ URL of the current overlay (add to QGIS “XYZ Tiles”):"></p>
+      <pre class="code" id="xyz-url">—</pre>
+    </details>
+  </section>
+  </div>
+
+  <footer class="actions">
+    <div class="summary" id="plan-summary" data-t="按「預覽」核對圖幅與圖磚數量。|Press Preview to check sheets and tile counts."></div>
+    <div class="btns">
+      <button type="button" class="ghost" id="preview" data-t="預覽|Preview"></button>
+      <button type="button" id="start" class="primary" data-t="開始|Start"></button>
+      <button type="button" class="ghost" id="pack" data-t="只打包|Pack only"></button>
+      <button type="button" class="danger" id="stop" disabled data-t="停止|Stop"></button>
+    </div>
+  </footer>
+</aside>
+
+<section class="map-area">
+  <div id="map"></div>
+  <div class="map-tools">
+    <div class="legend" id="legend"></div>
+    <div class="overlay-ctl" id="overlay-ctl" hidden>
+      <span id="overlay-name"></span>
+      <input type="range" min="0" max="1" step="0.05" value="1" id="overlay-opacity" aria-label="Opacity">
+      <button class="ghost" id="overlay-zoom" data-t="縮放至|Zoom to"></button>
+      <button class="ghost" id="overlay-off" aria-label="Remove">✕</button>
+    </div>
+  </div>
+  <div class="mode-banner" id="mode-banner" hidden></div>
+  <div class="toast" id="toast" role="status" hidden></div>
+
+  <section class="dock" id="dock">
+    <header>
+      <button class="ghost" id="dock-toggle" aria-expanded="true"><span data-t="執行狀態|Job status"></span> ▾</button>
+      <div class="progress"><div id="progress-bar"></div></div>
+      <span id="progress-text" class="muted"></span>
+    </header>
+    <div class="dock-body">
+      <div id="plan" class="plan"></div>
+      <pre id="log" class="log" aria-live="polite"></pre>
+    </div>
+  </section>
+</section>
+</main>
+
+<dialog id="browser">
+  <form method="dialog">
+    <header><b data-t="選擇路徑|Choose path"></b><button class="ghost" value="cancel">✕</button></header>
+    <div class="inline"><button type="button" class="ghost" id="browser-up">↑</button><input id="browser-path" spellcheck="false"><button type="button" class="ghost" id="browser-go" data-t="前往|Go"></button></div>
+    <ul id="browser-list"></ul>
+    <footer><span class="muted" id="browser-hint"></span><button value="cancel" class="ghost" data-t="取消|Cancel"></button><button type="button" id="browser-pick" class="primary" data-t="選擇此資料夾|Use this folder"></button></footer>
+  </form>
+</dialog>
+</body>
+</html>

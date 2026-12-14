@@ -1,0 +1,6563 @@
+{
+  "product": "DOP5000-1982",
+  "datasetId": "landsd_rcd_1671589976272_67085",
+  "queryUrl": "https://portal.csdi.gov.hk/server/rest/services/common/landsd_rcd_1671589976272_67085/FeatureServer/0/query",
+  "features": [
+    {
+      "attributes": {
+        "OBJECTID": 1,
+        "SHEETNO": "T5-SW-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T5-SW-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              803750,
+              827000
+            ],
+            [
+              807500,
+              827000
+            ],
+            [
+              807500,
+              824000
+            ],
+            [
+              803750,
+              824000
+            ],
+            [
+              803750,
+              827000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 2,
+        "SHEETNO": "T5-SW-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T5-SW-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              803750,
+              830000
+            ],
+            [
+              807500,
+              830000
+            ],
+            [
+              807500,
+              827000
+            ],
+            [
+              803750,
+              827000
+            ],
+            [
+              803750,
+              830000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 3,
+        "SHEETNO": "T13-SE-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T13-SE-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              807500,
+              803000
+            ],
+            [
+              811250,
+              803000
+            ],
+            [
+              811250,
+              800000
+            ],
+            [
+              807500,
+              800000
+            ],
+            [
+              807500,
+              803000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 4,
+        "SHEETNO": "T13-SE-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T13-SE-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              807500,
+              806000
+            ],
+            [
+              811250,
+              806000
+            ],
+            [
+              811250,
+              803000
+            ],
+            [
+              807500,
+              803000
+            ],
+            [
+              807500,
+              806000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 5,
+        "SHEETNO": "T13-NE-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T13-NE-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              807500,
+              809000
+            ],
+            [
+              811250,
+              809000
+            ],
+            [
+              811250,
+              806000
+            ],
+            [
+              807500,
+              806000
+            ],
+            [
+              807500,
+              809000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 6,
+        "SHEETNO": "T13-NE-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T13-NE-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              807500,
+              812000
+            ],
+            [
+              811250,
+              812000
+            ],
+            [
+              811250,
+              809000
+            ],
+            [
+              807500,
+              809000
+            ],
+            [
+              807500,
+              812000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 7,
+        "SHEETNO": "T9-SE-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T9-SE-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              807500,
+              815000
+            ],
+            [
+              811250,
+              815000
+            ],
+            [
+              811250,
+              812000
+            ],
+            [
+              807500,
+              812000
+            ],
+            [
+              807500,
+              815000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 8,
+        "SHEETNO": "T9-SE-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T9-SE-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              807500,
+              818000
+            ],
+            [
+              811250,
+              818000
+            ],
+            [
+              811250,
+              815000
+            ],
+            [
+              807500,
+              815000
+            ],
+            [
+              807500,
+              818000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 9,
+        "SHEETNO": "T5-SE-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T5-SE-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              807500,
+              827000
+            ],
+            [
+              811250,
+              827000
+            ],
+            [
+              811250,
+              824000
+            ],
+            [
+              807500,
+              824000
+            ],
+            [
+              807500,
+              827000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 10,
+        "SHEETNO": "T5-SE-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T5-SE-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              807500,
+              830000
+            ],
+            [
+              811250,
+              830000
+            ],
+            [
+              811250,
+              827000
+            ],
+            [
+              807500,
+              827000
+            ],
+            [
+              807500,
+              830000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 11,
+        "SHEETNO": "T5-NE-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T5-NE-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              807500,
+              833000
+            ],
+            [
+              811250,
+              833000
+            ],
+            [
+              811250,
+              830000
+            ],
+            [
+              807500,
+              830000
+            ],
+            [
+              807500,
+              833000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 12,
+        "SHEETNO": "T13-NE-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T13-NE-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              811250,
+              809000
+            ],
+            [
+              815000,
+              809000
+            ],
+            [
+              815000,
+              806000
+            ],
+            [
+              811250,
+              806000
+            ],
+            [
+              811250,
+              809000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 13,
+        "SHEETNO": "T13-NE-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T13-NE-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              811250,
+              812000
+            ],
+            [
+              815000,
+              812000
+            ],
+            [
+              815000,
+              809000
+            ],
+            [
+              811250,
+              809000
+            ],
+            [
+              811250,
+              812000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 14,
+        "SHEETNO": "T9-SE-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T9-SE-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              811250,
+              815000
+            ],
+            [
+              815000,
+              815000
+            ],
+            [
+              815000,
+              812000
+            ],
+            [
+              811250,
+              812000
+            ],
+            [
+              811250,
+              815000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 15,
+        "SHEETNO": "T9-SE-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T9-SE-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              811250,
+              818000
+            ],
+            [
+              815000,
+              818000
+            ],
+            [
+              815000,
+              815000
+            ],
+            [
+              811250,
+              815000
+            ],
+            [
+              811250,
+              818000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 16,
+        "SHEETNO": "T9-NE-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T9-NE-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              811250,
+              824000
+            ],
+            [
+              815000,
+              824000
+            ],
+            [
+              815000,
+              821000
+            ],
+            [
+              811250,
+              821000
+            ],
+            [
+              811250,
+              824000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 17,
+        "SHEETNO": "T4-SW-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T4-SW-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              848750,
+              839000
+            ],
+            [
+              848750,
+              842000
+            ],
+            [
+              852500,
+              842000
+            ],
+            [
+              852500,
+              839000
+            ],
+            [
+              848750,
+              839000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 18,
+        "SHEETNO": "T4-NW-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T4-NW-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              848750,
+              845000
+            ],
+            [
+              852500,
+              845000
+            ],
+            [
+              852500,
+              842000
+            ],
+            [
+              848750,
+              842000
+            ],
+            [
+              848750,
+              845000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 19,
+        "SHEETNO": "T4-NW-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T4-NW-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              848750,
+              848000
+            ],
+            [
+              852500,
+              848000
+            ],
+            [
+              852500,
+              845000
+            ],
+            [
+              848750,
+              845000
+            ],
+            [
+              848750,
+              848000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 20,
+        "SHEETNO": "T12-SE-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T12-SE-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              852500,
+              815000
+            ],
+            [
+              856250,
+              815000
+            ],
+            [
+              856250,
+              812000
+            ],
+            [
+              852500,
+              812000
+            ],
+            [
+              852500,
+              815000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 21,
+        "SHEETNO": "T12-NE-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T12-NE-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              852500,
+              821000
+            ],
+            [
+              856250,
+              821000
+            ],
+            [
+              856250,
+              818000
+            ],
+            [
+              852500,
+              818000
+            ],
+            [
+              852500,
+              821000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 22,
+        "SHEETNO": "T12-NE-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T12-NE-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              852500,
+              824000
+            ],
+            [
+              856250,
+              824000
+            ],
+            [
+              856250,
+              821000
+            ],
+            [
+              852500,
+              821000
+            ],
+            [
+              852500,
+              824000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 23,
+        "SHEETNO": "T8-SE-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T8-SE-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              852500,
+              827000
+            ],
+            [
+              856250,
+              827000
+            ],
+            [
+              856250,
+              824000
+            ],
+            [
+              852500,
+              824000
+            ],
+            [
+              852500,
+              827000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 24,
+        "SHEETNO": "T8-SE-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T8-SE-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              852500,
+              830000
+            ],
+            [
+              856250,
+              830000
+            ],
+            [
+              856250,
+              827000
+            ],
+            [
+              852500,
+              827000
+            ],
+            [
+              852500,
+              830000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 25,
+        "SHEETNO": "T8-NE-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T8-NE-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              852500,
+              833000
+            ],
+            [
+              856250,
+              833000
+            ],
+            [
+              856250,
+              830000
+            ],
+            [
+              852500,
+              830000
+            ],
+            [
+              852500,
+              833000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 26,
+        "SHEETNO": "T6-SE-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T6-SE-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              822500,
+              827000
+            ],
+            [
+              826250,
+              827000
+            ],
+            [
+              826250,
+              824000
+            ],
+            [
+              822500,
+              824000
+            ],
+            [
+              822500,
+              827000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 27,
+        "SHEETNO": "T11-SW-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T11-SW-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              833750,
+              818000
+            ],
+            [
+              837500,
+              818000
+            ],
+            [
+              837500,
+              815000
+            ],
+            [
+              833750,
+              815000
+            ],
+            [
+              833750,
+              818000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 28,
+        "SHEETNO": "T3-SE-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T3-SE-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              841250,
+              839000
+            ],
+            [
+              841250,
+              842000
+            ],
+            [
+              845000,
+              842000
+            ],
+            [
+              845000,
+              839000
+            ],
+            [
+              841250,
+              839000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 29,
+        "SHEETNO": "T3-NE-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T3-NE-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              841250,
+              845000
+            ],
+            [
+              845000,
+              845000
+            ],
+            [
+              845000,
+              842000
+            ],
+            [
+              841250,
+              842000
+            ],
+            [
+              841250,
+              845000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 30,
+        "SHEETNO": "T3-NE-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T3-NE-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              841250,
+              848000
+            ],
+            [
+              845000,
+              848000
+            ],
+            [
+              845000,
+              845000
+            ],
+            [
+              841250,
+              845000
+            ],
+            [
+              841250,
+              848000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 31,
+        "SHEETNO": "T16-SW-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T16-SW-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              845000,
+              803000
+            ],
+            [
+              848750,
+              803000
+            ],
+            [
+              848750,
+              800000
+            ],
+            [
+              845000,
+              800000
+            ],
+            [
+              845000,
+              803000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 32,
+        "SHEETNO": "T16-SW-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T16-SW-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              845000,
+              806000
+            ],
+            [
+              848750,
+              806000
+            ],
+            [
+              848750,
+              803000
+            ],
+            [
+              845000,
+              803000
+            ],
+            [
+              845000,
+              806000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 33,
+        "SHEETNO": "T16-NW-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T16-NW-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              845000,
+              812000
+            ],
+            [
+              848750,
+              812000
+            ],
+            [
+              848750,
+              809000
+            ],
+            [
+              845000,
+              809000
+            ],
+            [
+              845000,
+              812000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 34,
+        "SHEETNO": "T12-SW-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T12-SW-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              845000,
+              815000
+            ],
+            [
+              848750,
+              815000
+            ],
+            [
+              848750,
+              812000
+            ],
+            [
+              845000,
+              812000
+            ],
+            [
+              845000,
+              815000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 35,
+        "SHEETNO": "T12-SW-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T12-SW-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              845000,
+              818000
+            ],
+            [
+              848750,
+              818000
+            ],
+            [
+              848750,
+              815000
+            ],
+            [
+              845000,
+              815000
+            ],
+            [
+              845000,
+              818000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 36,
+        "SHEETNO": "T12-NW-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T12-NW-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              845000,
+              821000
+            ],
+            [
+              848750,
+              821000
+            ],
+            [
+              848750,
+              818000
+            ],
+            [
+              845000,
+              818000
+            ],
+            [
+              845000,
+              821000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 37,
+        "SHEETNO": "T12-NW-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T12-NW-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              845000,
+              824000
+            ],
+            [
+              848750,
+              824000
+            ],
+            [
+              848750,
+              821000
+            ],
+            [
+              845000,
+              821000
+            ],
+            [
+              845000,
+              824000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 38,
+        "SHEETNO": "T8-SW-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T8-SW-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              845000,
+              827000
+            ],
+            [
+              848750,
+              827000
+            ],
+            [
+              848750,
+              824000
+            ],
+            [
+              845000,
+              824000
+            ],
+            [
+              845000,
+              827000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 39,
+        "SHEETNO": "T8-SW-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T8-SW-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              845000,
+              830000
+            ],
+            [
+              848750,
+              830000
+            ],
+            [
+              848750,
+              827000
+            ],
+            [
+              845000,
+              827000
+            ],
+            [
+              845000,
+              830000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 40,
+        "SHEETNO": "T8-NW-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T8-NW-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              845000,
+              833000
+            ],
+            [
+              848750,
+              833000
+            ],
+            [
+              848750,
+              830000
+            ],
+            [
+              845000,
+              830000
+            ],
+            [
+              845000,
+              833000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 41,
+        "SHEETNO": "T8-NW-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T8-NW-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              845000,
+              836000
+            ],
+            [
+              848750,
+              836000
+            ],
+            [
+              848750,
+              833000
+            ],
+            [
+              845000,
+              833000
+            ],
+            [
+              845000,
+              836000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 42,
+        "SHEETNO": "T4-SW-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T4-SW-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              845000,
+              839000
+            ],
+            [
+              848750,
+              839000
+            ],
+            [
+              848750,
+              836000
+            ],
+            [
+              845000,
+              836000
+            ],
+            [
+              845000,
+              839000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 43,
+        "SHEETNO": "T4-SW-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T4-SW-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              845000,
+              839000
+            ],
+            [
+              845000,
+              842000
+            ],
+            [
+              848750,
+              842000
+            ],
+            [
+              848750,
+              839000
+            ],
+            [
+              845000,
+              839000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 44,
+        "SHEETNO": "T4-NW-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T4-NW-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              845000,
+              845000
+            ],
+            [
+              848750,
+              845000
+            ],
+            [
+              848750,
+              842000
+            ],
+            [
+              845000,
+              842000
+            ],
+            [
+              845000,
+              845000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 45,
+        "SHEETNO": "T4-NW-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T4-NW-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              845000,
+              848000
+            ],
+            [
+              848750,
+              848000
+            ],
+            [
+              848750,
+              845000
+            ],
+            [
+              845000,
+              845000
+            ],
+            [
+              845000,
+              848000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 46,
+        "SHEETNO": "T16-SW-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T16-SW-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              848750,
+              806000
+            ],
+            [
+              852500,
+              806000
+            ],
+            [
+              852500,
+              803000
+            ],
+            [
+              848750,
+              803000
+            ],
+            [
+              848750,
+              806000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 47,
+        "SHEETNO": "T12-SW-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T12-SW-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              848750,
+              815000
+            ],
+            [
+              852500,
+              815000
+            ],
+            [
+              852500,
+              812000
+            ],
+            [
+              848750,
+              812000
+            ],
+            [
+              848750,
+              815000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 48,
+        "SHEETNO": "T12-SW-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T12-SW-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              848750,
+              818000
+            ],
+            [
+              852500,
+              818000
+            ],
+            [
+              852500,
+              815000
+            ],
+            [
+              848750,
+              815000
+            ],
+            [
+              848750,
+              818000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 49,
+        "SHEETNO": "T12-NW-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T12-NW-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              848750,
+              821000
+            ],
+            [
+              852500,
+              821000
+            ],
+            [
+              852500,
+              818000
+            ],
+            [
+              848750,
+              818000
+            ],
+            [
+              848750,
+              821000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 50,
+        "SHEETNO": "T12-NW-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T12-NW-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              848750,
+              824000
+            ],
+            [
+              852500,
+              824000
+            ],
+            [
+              852500,
+              821000
+            ],
+            [
+              848750,
+              821000
+            ],
+            [
+              848750,
+              824000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 51,
+        "SHEETNO": "T8-SW-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T8-SW-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              848750,
+              827000
+            ],
+            [
+              852500,
+              827000
+            ],
+            [
+              852500,
+              824000
+            ],
+            [
+              848750,
+              824000
+            ],
+            [
+              848750,
+              827000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 52,
+        "SHEETNO": "T8-SW-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T8-SW-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              848750,
+              830000
+            ],
+            [
+              852500,
+              830000
+            ],
+            [
+              852500,
+              827000
+            ],
+            [
+              848750,
+              827000
+            ],
+            [
+              848750,
+              830000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 53,
+        "SHEETNO": "T8-NW-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T8-NW-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              848750,
+              833000
+            ],
+            [
+              852500,
+              833000
+            ],
+            [
+              852500,
+              830000
+            ],
+            [
+              848750,
+              830000
+            ],
+            [
+              848750,
+              833000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 54,
+        "SHEETNO": "T8-NW-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T8-NW-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              848750,
+              836000
+            ],
+            [
+              852500,
+              836000
+            ],
+            [
+              852500,
+              833000
+            ],
+            [
+              848750,
+              833000
+            ],
+            [
+              848750,
+              836000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 55,
+        "SHEETNO": "T4-SW-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T4-SW-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              848750,
+              839000
+            ],
+            [
+              852500,
+              839000
+            ],
+            [
+              852500,
+              836000
+            ],
+            [
+              848750,
+              836000
+            ],
+            [
+              848750,
+              839000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 56,
+        "SHEETNO": "T14-NE-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T14-NE-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              822500,
+              812000
+            ],
+            [
+              826250,
+              812000
+            ],
+            [
+              826250,
+              809000
+            ],
+            [
+              822500,
+              809000
+            ],
+            [
+              822500,
+              812000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 57,
+        "SHEETNO": "T10-SE-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T10-SE-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              822500,
+              815000
+            ],
+            [
+              826250,
+              815000
+            ],
+            [
+              826250,
+              812000
+            ],
+            [
+              822500,
+              812000
+            ],
+            [
+              822500,
+              815000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 58,
+        "SHEETNO": "T10-SE-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T10-SE-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              822500,
+              818000
+            ],
+            [
+              826250,
+              818000
+            ],
+            [
+              826250,
+              815000
+            ],
+            [
+              822500,
+              815000
+            ],
+            [
+              822500,
+              818000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 59,
+        "SHEETNO": "T10-NE-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T10-NE-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              822500,
+              821000
+            ],
+            [
+              826250,
+              821000
+            ],
+            [
+              826250,
+              818000
+            ],
+            [
+              822500,
+              818000
+            ],
+            [
+              822500,
+              821000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 60,
+        "SHEETNO": "T10-NE-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T10-NE-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              822500,
+              824000
+            ],
+            [
+              826250,
+              824000
+            ],
+            [
+              826250,
+              821000
+            ],
+            [
+              822500,
+              821000
+            ],
+            [
+              822500,
+              824000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 61,
+        "SHEETNO": "T4-SE-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T4-SE-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              852500,
+              839000
+            ],
+            [
+              856250,
+              839000
+            ],
+            [
+              856250,
+              836000
+            ],
+            [
+              852500,
+              836000
+            ],
+            [
+              852500,
+              839000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 62,
+        "SHEETNO": "T4-SE-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T4-SE-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              852500,
+              839000
+            ],
+            [
+              852500,
+              842000
+            ],
+            [
+              856250,
+              842000
+            ],
+            [
+              856250,
+              839000
+            ],
+            [
+              852500,
+              839000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 63,
+        "SHEETNO": "T2-SE-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T2-SE-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              822500,
+              839000
+            ],
+            [
+              822500,
+              842000
+            ],
+            [
+              826250,
+              842000
+            ],
+            [
+              826250,
+              839000
+            ],
+            [
+              822500,
+              839000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 64,
+        "SHEETNO": "T2-NE-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T2-NE-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              822500,
+              845000
+            ],
+            [
+              826250,
+              845000
+            ],
+            [
+              826250,
+              842000
+            ],
+            [
+              822500,
+              842000
+            ],
+            [
+              822500,
+              845000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 65,
+        "SHEETNO": "T14-SE-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T14-SE-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              826250,
+              806000
+            ],
+            [
+              830000,
+              806000
+            ],
+            [
+              830000,
+              803000
+            ],
+            [
+              826250,
+              803000
+            ],
+            [
+              826250,
+              806000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 66,
+        "SHEETNO": "T14-NE-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T14-NE-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              826250,
+              809000
+            ],
+            [
+              830000,
+              809000
+            ],
+            [
+              830000,
+              806000
+            ],
+            [
+              826250,
+              806000
+            ],
+            [
+              826250,
+              809000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 67,
+        "SHEETNO": "T14-NE-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T14-NE-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              826250,
+              812000
+            ],
+            [
+              830000,
+              812000
+            ],
+            [
+              830000,
+              809000
+            ],
+            [
+              826250,
+              809000
+            ],
+            [
+              826250,
+              812000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 68,
+        "SHEETNO": "T10-SE-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T10-SE-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              826250,
+              818000
+            ],
+            [
+              830000,
+              818000
+            ],
+            [
+              830000,
+              815000
+            ],
+            [
+              826250,
+              815000
+            ],
+            [
+              826250,
+              818000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 69,
+        "SHEETNO": "T10-NE-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T10-NE-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              826250,
+              821000
+            ],
+            [
+              830000,
+              821000
+            ],
+            [
+              830000,
+              818000
+            ],
+            [
+              826250,
+              818000
+            ],
+            [
+              826250,
+              821000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 70,
+        "SHEETNO": "T10-NE-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T10-NE-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              826250,
+              824000
+            ],
+            [
+              830000,
+              824000
+            ],
+            [
+              830000,
+              821000
+            ],
+            [
+              826250,
+              821000
+            ],
+            [
+              826250,
+              824000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 71,
+        "SHEETNO": "T6-SE-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T6-SE-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              826250,
+              827000
+            ],
+            [
+              830000,
+              827000
+            ],
+            [
+              830000,
+              824000
+            ],
+            [
+              826250,
+              824000
+            ],
+            [
+              826250,
+              827000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 72,
+        "SHEETNO": "T6-SE-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T6-SE-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              826250,
+              830000
+            ],
+            [
+              830000,
+              830000
+            ],
+            [
+              830000,
+              827000
+            ],
+            [
+              826250,
+              827000
+            ],
+            [
+              826250,
+              830000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 73,
+        "SHEETNO": "T6-NE-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T6-NE-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              826250,
+              833000
+            ],
+            [
+              830000,
+              833000
+            ],
+            [
+              830000,
+              830000
+            ],
+            [
+              826250,
+              830000
+            ],
+            [
+              826250,
+              833000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 74,
+        "SHEETNO": "T6-NE-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T6-NE-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              826250,
+              836000
+            ],
+            [
+              830000,
+              836000
+            ],
+            [
+              830000,
+              833000
+            ],
+            [
+              826250,
+              833000
+            ],
+            [
+              826250,
+              836000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 75,
+        "SHEETNO": "T2-SE-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T2-SE-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              826250,
+              839000
+            ],
+            [
+              830000,
+              839000
+            ],
+            [
+              830000,
+              836000
+            ],
+            [
+              826250,
+              836000
+            ],
+            [
+              826250,
+              839000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 76,
+        "SHEETNO": "T2-SE-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T2-SE-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              826250,
+              839000
+            ],
+            [
+              826250,
+              842000
+            ],
+            [
+              830000,
+              842000
+            ],
+            [
+              830000,
+              839000
+            ],
+            [
+              826250,
+              839000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 77,
+        "SHEETNO": "T2-NE-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T2-NE-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              826250,
+              845000
+            ],
+            [
+              830000,
+              845000
+            ],
+            [
+              830000,
+              842000
+            ],
+            [
+              826250,
+              842000
+            ],
+            [
+              826250,
+              845000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 78,
+        "SHEETNO": "T15-SW-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T15-SW-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              830000,
+              806000
+            ],
+            [
+              833750,
+              806000
+            ],
+            [
+              833750,
+              803000
+            ],
+            [
+              830000,
+              803000
+            ],
+            [
+              830000,
+              806000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 79,
+        "SHEETNO": "T15-NW-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T15-NW-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              830000,
+              809000
+            ],
+            [
+              833750,
+              809000
+            ],
+            [
+              833750,
+              806000
+            ],
+            [
+              830000,
+              806000
+            ],
+            [
+              830000,
+              809000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 80,
+        "SHEETNO": "T15-NW-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T15-NW-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              830000,
+              812000
+            ],
+            [
+              833750,
+              812000
+            ],
+            [
+              833750,
+              809000
+            ],
+            [
+              830000,
+              809000
+            ],
+            [
+              830000,
+              812000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 81,
+        "SHEETNO": "T11-SW-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T11-SW-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              830000,
+              815000
+            ],
+            [
+              833750,
+              815000
+            ],
+            [
+              833750,
+              812000
+            ],
+            [
+              830000,
+              812000
+            ],
+            [
+              830000,
+              815000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 82,
+        "SHEETNO": "T11-SW-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T11-SW-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              830000,
+              818000
+            ],
+            [
+              833750,
+              818000
+            ],
+            [
+              833750,
+              815000
+            ],
+            [
+              830000,
+              815000
+            ],
+            [
+              830000,
+              818000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 83,
+        "SHEETNO": "T11-NW-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T11-NW-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              830000,
+              821000
+            ],
+            [
+              833750,
+              821000
+            ],
+            [
+              833750,
+              818000
+            ],
+            [
+              830000,
+              818000
+            ],
+            [
+              830000,
+              821000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 84,
+        "SHEETNO": "T11-NW-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T11-NW-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              830000,
+              824000
+            ],
+            [
+              833750,
+              824000
+            ],
+            [
+              833750,
+              821000
+            ],
+            [
+              830000,
+              821000
+            ],
+            [
+              830000,
+              824000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 85,
+        "SHEETNO": "T7-SW-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T7-SW-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              830000,
+              827000
+            ],
+            [
+              833750,
+              827000
+            ],
+            [
+              833750,
+              824000
+            ],
+            [
+              830000,
+              824000
+            ],
+            [
+              830000,
+              827000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 86,
+        "SHEETNO": "T7-SW-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T7-SW-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              830000,
+              830000
+            ],
+            [
+              833750,
+              830000
+            ],
+            [
+              833750,
+              827000
+            ],
+            [
+              830000,
+              827000
+            ],
+            [
+              830000,
+              830000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 87,
+        "SHEETNO": "T7-NW-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T7-NW-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              830000,
+              833000
+            ],
+            [
+              833750,
+              833000
+            ],
+            [
+              833750,
+              830000
+            ],
+            [
+              830000,
+              830000
+            ],
+            [
+              830000,
+              833000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 88,
+        "SHEETNO": "T7-NW-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T7-NW-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              830000,
+              836000
+            ],
+            [
+              833750,
+              836000
+            ],
+            [
+              833750,
+              833000
+            ],
+            [
+              830000,
+              833000
+            ],
+            [
+              830000,
+              836000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 89,
+        "SHEETNO": "T3-SW-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T3-SW-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              830000,
+              839000
+            ],
+            [
+              833750,
+              839000
+            ],
+            [
+              833750,
+              836000
+            ],
+            [
+              830000,
+              836000
+            ],
+            [
+              830000,
+              839000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 90,
+        "SHEETNO": "T3-SW-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T3-SW-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              830000,
+              839000
+            ],
+            [
+              830000,
+              842000
+            ],
+            [
+              833750,
+              842000
+            ],
+            [
+              833750,
+              839000
+            ],
+            [
+              830000,
+              839000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 91,
+        "SHEETNO": "T3-NW-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T3-NW-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              830000,
+              845000
+            ],
+            [
+              833750,
+              845000
+            ],
+            [
+              833750,
+              842000
+            ],
+            [
+              830000,
+              842000
+            ],
+            [
+              830000,
+              845000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 92,
+        "SHEETNO": "T3-NW-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T3-NW-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              830000,
+              848000
+            ],
+            [
+              833750,
+              848000
+            ],
+            [
+              833750,
+              845000
+            ],
+            [
+              830000,
+              845000
+            ],
+            [
+              830000,
+              848000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 93,
+        "SHEETNO": "T15-NW-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T15-NW-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              833750,
+              809000
+            ],
+            [
+              837500,
+              809000
+            ],
+            [
+              837500,
+              806000
+            ],
+            [
+              833750,
+              806000
+            ],
+            [
+              833750,
+              809000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 94,
+        "SHEETNO": "T15-NW-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T15-NW-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              833750,
+              812000
+            ],
+            [
+              837500,
+              812000
+            ],
+            [
+              837500,
+              809000
+            ],
+            [
+              833750,
+              809000
+            ],
+            [
+              833750,
+              812000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 95,
+        "SHEETNO": "T11-SW-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T11-SW-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              833750,
+              815000
+            ],
+            [
+              837500,
+              815000
+            ],
+            [
+              837500,
+              812000
+            ],
+            [
+              833750,
+              812000
+            ],
+            [
+              833750,
+              815000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 96,
+        "SHEETNO": "T13-SW-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T13-SW-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              803750,
+              806000
+            ],
+            [
+              807500,
+              806000
+            ],
+            [
+              807500,
+              803000
+            ],
+            [
+              803750,
+              803000
+            ],
+            [
+              803750,
+              806000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 97,
+        "SHEETNO": "T7-SE-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T7-SE-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              841250,
+              827000
+            ],
+            [
+              845000,
+              827000
+            ],
+            [
+              845000,
+              824000
+            ],
+            [
+              841250,
+              824000
+            ],
+            [
+              841250,
+              827000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 98,
+        "SHEETNO": "T7-SE-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T7-SE-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              841250,
+              830000
+            ],
+            [
+              845000,
+              830000
+            ],
+            [
+              845000,
+              827000
+            ],
+            [
+              841250,
+              827000
+            ],
+            [
+              841250,
+              830000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 99,
+        "SHEETNO": "T7-NE-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T7-NE-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              841250,
+              833000
+            ],
+            [
+              845000,
+              833000
+            ],
+            [
+              845000,
+              830000
+            ],
+            [
+              841250,
+              830000
+            ],
+            [
+              841250,
+              833000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 100,
+        "SHEETNO": "T7-NE-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T7-NE-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              841250,
+              836000
+            ],
+            [
+              845000,
+              836000
+            ],
+            [
+              845000,
+              833000
+            ],
+            [
+              841250,
+              833000
+            ],
+            [
+              841250,
+              836000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 101,
+        "SHEETNO": "T3-SE-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T3-SE-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              841250,
+              839000
+            ],
+            [
+              845000,
+              839000
+            ],
+            [
+              845000,
+              836000
+            ],
+            [
+              841250,
+              836000
+            ],
+            [
+              841250,
+              839000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 102,
+        "SHEETNO": "T12-NE-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T12-NE-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              856250,
+              821000
+            ],
+            [
+              860000,
+              821000
+            ],
+            [
+              860000,
+              818000
+            ],
+            [
+              856250,
+              818000
+            ],
+            [
+              856250,
+              821000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 103,
+        "SHEETNO": "T12-NE-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T12-NE-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              856250,
+              824000
+            ],
+            [
+              860000,
+              824000
+            ],
+            [
+              860000,
+              821000
+            ],
+            [
+              856250,
+              821000
+            ],
+            [
+              856250,
+              824000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 104,
+        "SHEETNO": "T8-SE-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T8-SE-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              856250,
+              827000
+            ],
+            [
+              860000,
+              827000
+            ],
+            [
+              860000,
+              824000
+            ],
+            [
+              856250,
+              824000
+            ],
+            [
+              856250,
+              827000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 105,
+        "SHEETNO": "T8-SE-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T8-SE-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              856250,
+              830000
+            ],
+            [
+              860000,
+              830000
+            ],
+            [
+              860000,
+              827000
+            ],
+            [
+              856250,
+              827000
+            ],
+            [
+              856250,
+              830000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 106,
+        "SHEETNO": "T8-NE-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T8-NE-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              856250,
+              833000
+            ],
+            [
+              860000,
+              833000
+            ],
+            [
+              860000,
+              830000
+            ],
+            [
+              856250,
+              830000
+            ],
+            [
+              856250,
+              833000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 107,
+        "SHEETNO": "T8-NE-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T8-NE-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              856250,
+              836000
+            ],
+            [
+              860000,
+              836000
+            ],
+            [
+              860000,
+              833000
+            ],
+            [
+              856250,
+              833000
+            ],
+            [
+              856250,
+              836000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 108,
+        "SHEETNO": "T17-NW-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T17-NW-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              860000,
+              845000
+            ],
+            [
+              863750,
+              845000
+            ],
+            [
+              863750,
+              842000
+            ],
+            [
+              860000,
+              842000
+            ],
+            [
+              860000,
+              845000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 109,
+        "SHEETNO": "T17-NW-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T17-NW-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              860000,
+              848000
+            ],
+            [
+              863750,
+              848000
+            ],
+            [
+              863750,
+              845000
+            ],
+            [
+              860000,
+              845000
+            ],
+            [
+              860000,
+              848000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 110,
+        "SHEETNO": "T11-NW-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T11-NW-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              833750,
+              821000
+            ],
+            [
+              837500,
+              821000
+            ],
+            [
+              837500,
+              818000
+            ],
+            [
+              833750,
+              818000
+            ],
+            [
+              833750,
+              821000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 111,
+        "SHEETNO": "T11-NW-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T11-NW-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              833750,
+              824000
+            ],
+            [
+              837500,
+              824000
+            ],
+            [
+              837500,
+              821000
+            ],
+            [
+              833750,
+              821000
+            ],
+            [
+              833750,
+              824000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 112,
+        "SHEETNO": "T7-SW-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T7-SW-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              833750,
+              827000
+            ],
+            [
+              837500,
+              827000
+            ],
+            [
+              837500,
+              824000
+            ],
+            [
+              833750,
+              824000
+            ],
+            [
+              833750,
+              827000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 113,
+        "SHEETNO": "T7-SW-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T7-SW-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              833750,
+              830000
+            ],
+            [
+              837500,
+              830000
+            ],
+            [
+              837500,
+              827000
+            ],
+            [
+              833750,
+              827000
+            ],
+            [
+              833750,
+              830000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 114,
+        "SHEETNO": "T7-NW-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T7-NW-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              833750,
+              833000
+            ],
+            [
+              837500,
+              833000
+            ],
+            [
+              837500,
+              830000
+            ],
+            [
+              833750,
+              830000
+            ],
+            [
+              833750,
+              833000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 115,
+        "SHEETNO": "T7-NW-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T7-NW-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              833750,
+              836000
+            ],
+            [
+              837500,
+              836000
+            ],
+            [
+              837500,
+              833000
+            ],
+            [
+              833750,
+              833000
+            ],
+            [
+              833750,
+              836000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 116,
+        "SHEETNO": "T3-SW-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T3-SW-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              833750,
+              839000
+            ],
+            [
+              837500,
+              839000
+            ],
+            [
+              837500,
+              836000
+            ],
+            [
+              833750,
+              836000
+            ],
+            [
+              833750,
+              839000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 117,
+        "SHEETNO": "T3-SW-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T3-SW-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              833750,
+              839000
+            ],
+            [
+              833750,
+              842000
+            ],
+            [
+              837500,
+              842000
+            ],
+            [
+              837500,
+              839000
+            ],
+            [
+              833750,
+              839000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 118,
+        "SHEETNO": "T3-NW-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T3-NW-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              833750,
+              845000
+            ],
+            [
+              837500,
+              845000
+            ],
+            [
+              837500,
+              842000
+            ],
+            [
+              833750,
+              842000
+            ],
+            [
+              833750,
+              845000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 119,
+        "SHEETNO": "T3-NW-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T3-NW-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              833750,
+              848000
+            ],
+            [
+              837500,
+              848000
+            ],
+            [
+              837500,
+              845000
+            ],
+            [
+              833750,
+              845000
+            ],
+            [
+              833750,
+              848000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 120,
+        "SHEETNO": "T15-NE-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T15-NE-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              837500,
+              809000
+            ],
+            [
+              841250,
+              809000
+            ],
+            [
+              841250,
+              806000
+            ],
+            [
+              837500,
+              806000
+            ],
+            [
+              837500,
+              809000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 121,
+        "SHEETNO": "T15-NE-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T15-NE-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              837500,
+              812000
+            ],
+            [
+              841250,
+              812000
+            ],
+            [
+              841250,
+              809000
+            ],
+            [
+              837500,
+              809000
+            ],
+            [
+              837500,
+              812000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 122,
+        "SHEETNO": "T11-SE-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T11-SE-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              837500,
+              815000
+            ],
+            [
+              841250,
+              815000
+            ],
+            [
+              841250,
+              812000
+            ],
+            [
+              837500,
+              812000
+            ],
+            [
+              837500,
+              815000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 123,
+        "SHEETNO": "T11-SE-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T11-SE-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              837500,
+              818000
+            ],
+            [
+              841250,
+              818000
+            ],
+            [
+              841250,
+              815000
+            ],
+            [
+              837500,
+              815000
+            ],
+            [
+              837500,
+              818000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 124,
+        "SHEETNO": "T11-NE-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T11-NE-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              837500,
+              821000
+            ],
+            [
+              841250,
+              821000
+            ],
+            [
+              841250,
+              818000
+            ],
+            [
+              837500,
+              818000
+            ],
+            [
+              837500,
+              821000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 125,
+        "SHEETNO": "T11-NE-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T11-NE-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              837500,
+              824000
+            ],
+            [
+              841250,
+              824000
+            ],
+            [
+              841250,
+              821000
+            ],
+            [
+              837500,
+              821000
+            ],
+            [
+              837500,
+              824000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 126,
+        "SHEETNO": "T7-SE-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T7-SE-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              837500,
+              827000
+            ],
+            [
+              841250,
+              827000
+            ],
+            [
+              841250,
+              824000
+            ],
+            [
+              837500,
+              824000
+            ],
+            [
+              837500,
+              827000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 127,
+        "SHEETNO": "T7-SE-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T7-SE-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              837500,
+              830000
+            ],
+            [
+              841250,
+              830000
+            ],
+            [
+              841250,
+              827000
+            ],
+            [
+              837500,
+              827000
+            ],
+            [
+              837500,
+              830000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 128,
+        "SHEETNO": "T7-NE-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T7-NE-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              837500,
+              833000
+            ],
+            [
+              841250,
+              833000
+            ],
+            [
+              841250,
+              830000
+            ],
+            [
+              837500,
+              830000
+            ],
+            [
+              837500,
+              833000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 129,
+        "SHEETNO": "T7-NE-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T7-NE-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              837500,
+              836000
+            ],
+            [
+              841250,
+              836000
+            ],
+            [
+              841250,
+              833000
+            ],
+            [
+              837500,
+              833000
+            ],
+            [
+              837500,
+              836000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 130,
+        "SHEETNO": "T3-SE-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T3-SE-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              837500,
+              839000
+            ],
+            [
+              841250,
+              839000
+            ],
+            [
+              841250,
+              836000
+            ],
+            [
+              837500,
+              836000
+            ],
+            [
+              837500,
+              839000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 131,
+        "SHEETNO": "T3-SE-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T3-SE-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              837500,
+              839000
+            ],
+            [
+              837500,
+              842000
+            ],
+            [
+              841250,
+              842000
+            ],
+            [
+              841250,
+              839000
+            ],
+            [
+              837500,
+              839000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 132,
+        "SHEETNO": "T3-NE-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T3-NE-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              837500,
+              845000
+            ],
+            [
+              841250,
+              845000
+            ],
+            [
+              841250,
+              842000
+            ],
+            [
+              837500,
+              842000
+            ],
+            [
+              837500,
+              845000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 133,
+        "SHEETNO": "T3-NE-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T3-NE-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              837500,
+              848000
+            ],
+            [
+              841250,
+              848000
+            ],
+            [
+              841250,
+              845000
+            ],
+            [
+              837500,
+              845000
+            ],
+            [
+              837500,
+              848000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 134,
+        "SHEETNO": "T15-SE-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T15-SE-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              841250,
+              803000
+            ],
+            [
+              845000,
+              803000
+            ],
+            [
+              845000,
+              800000
+            ],
+            [
+              841250,
+              800000
+            ],
+            [
+              841250,
+              803000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 135,
+        "SHEETNO": "T15-SE-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T15-SE-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              841250,
+              806000
+            ],
+            [
+              845000,
+              806000
+            ],
+            [
+              845000,
+              803000
+            ],
+            [
+              841250,
+              803000
+            ],
+            [
+              841250,
+              806000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 136,
+        "SHEETNO": "T15-NE-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T15-NE-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              841250,
+              809000
+            ],
+            [
+              845000,
+              809000
+            ],
+            [
+              845000,
+              806000
+            ],
+            [
+              841250,
+              806000
+            ],
+            [
+              841250,
+              809000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 137,
+        "SHEETNO": "T15-NE-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T15-NE-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              841250,
+              812000
+            ],
+            [
+              845000,
+              812000
+            ],
+            [
+              845000,
+              809000
+            ],
+            [
+              841250,
+              809000
+            ],
+            [
+              841250,
+              812000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 138,
+        "SHEETNO": "T11-SE-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T11-SE-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              841250,
+              815000
+            ],
+            [
+              845000,
+              815000
+            ],
+            [
+              845000,
+              812000
+            ],
+            [
+              841250,
+              812000
+            ],
+            [
+              841250,
+              815000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 139,
+        "SHEETNO": "T11-SE-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T11-SE-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              841250,
+              818000
+            ],
+            [
+              845000,
+              818000
+            ],
+            [
+              845000,
+              815000
+            ],
+            [
+              841250,
+              815000
+            ],
+            [
+              841250,
+              818000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 140,
+        "SHEETNO": "T13-NW-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T13-NW-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              800000,
+              809000
+            ],
+            [
+              803750,
+              809000
+            ],
+            [
+              803750,
+              806000
+            ],
+            [
+              800000,
+              806000
+            ],
+            [
+              800000,
+              809000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 141,
+        "SHEETNO": "T13-NW-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T13-NW-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              800000,
+              812000
+            ],
+            [
+              803750,
+              812000
+            ],
+            [
+              803750,
+              809000
+            ],
+            [
+              800000,
+              809000
+            ],
+            [
+              800000,
+              812000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 142,
+        "SHEETNO": "T9-SW-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T9-SW-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              800000,
+              815000
+            ],
+            [
+              803750,
+              815000
+            ],
+            [
+              803750,
+              812000
+            ],
+            [
+              800000,
+              812000
+            ],
+            [
+              800000,
+              815000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 143,
+        "SHEETNO": "T5-SE-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T5-SE-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              811250,
+              827000
+            ],
+            [
+              815000,
+              827000
+            ],
+            [
+              815000,
+              824000
+            ],
+            [
+              811250,
+              824000
+            ],
+            [
+              811250,
+              827000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 144,
+        "SHEETNO": "T5-SE-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T5-SE-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              811250,
+              830000
+            ],
+            [
+              815000,
+              830000
+            ],
+            [
+              815000,
+              827000
+            ],
+            [
+              811250,
+              827000
+            ],
+            [
+              811250,
+              830000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 145,
+        "SHEETNO": "T5-NE-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T5-NE-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              811250,
+              833000
+            ],
+            [
+              815000,
+              833000
+            ],
+            [
+              815000,
+              830000
+            ],
+            [
+              811250,
+              830000
+            ],
+            [
+              811250,
+              833000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 146,
+        "SHEETNO": "T5-NE-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T5-NE-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              811250,
+              836000
+            ],
+            [
+              815000,
+              836000
+            ],
+            [
+              815000,
+              833000
+            ],
+            [
+              811250,
+              833000
+            ],
+            [
+              811250,
+              836000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 147,
+        "SHEETNO": "T14-SW-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T14-SW-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              815000,
+              806000
+            ],
+            [
+              818750,
+              806000
+            ],
+            [
+              818750,
+              803000
+            ],
+            [
+              815000,
+              803000
+            ],
+            [
+              815000,
+              806000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 148,
+        "SHEETNO": "T14-NW-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T14-NW-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              815000,
+              809000
+            ],
+            [
+              818750,
+              809000
+            ],
+            [
+              818750,
+              806000
+            ],
+            [
+              815000,
+              806000
+            ],
+            [
+              815000,
+              809000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 149,
+        "SHEETNO": "T14-NW-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T14-NW-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              815000,
+              812000
+            ],
+            [
+              818750,
+              812000
+            ],
+            [
+              818750,
+              809000
+            ],
+            [
+              815000,
+              809000
+            ],
+            [
+              815000,
+              812000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 150,
+        "SHEETNO": "T10-SW-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T10-SW-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              815000,
+              815000
+            ],
+            [
+              818750,
+              815000
+            ],
+            [
+              818750,
+              812000
+            ],
+            [
+              815000,
+              812000
+            ],
+            [
+              815000,
+              815000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 151,
+        "SHEETNO": "T10-SW-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T10-SW-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              815000,
+              818000
+            ],
+            [
+              818750,
+              818000
+            ],
+            [
+              818750,
+              815000
+            ],
+            [
+              815000,
+              815000
+            ],
+            [
+              815000,
+              818000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 152,
+        "SHEETNO": "T10-NW-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T10-NW-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              815000,
+              821000
+            ],
+            [
+              818750,
+              821000
+            ],
+            [
+              818750,
+              818000
+            ],
+            [
+              815000,
+              818000
+            ],
+            [
+              815000,
+              821000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 153,
+        "SHEETNO": "T10-NW-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T10-NW-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              815000,
+              824000
+            ],
+            [
+              818750,
+              824000
+            ],
+            [
+              818750,
+              821000
+            ],
+            [
+              815000,
+              821000
+            ],
+            [
+              815000,
+              824000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 154,
+        "SHEETNO": "T6-SW-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T6-SW-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              815000,
+              827000
+            ],
+            [
+              818750,
+              827000
+            ],
+            [
+              818750,
+              824000
+            ],
+            [
+              815000,
+              824000
+            ],
+            [
+              815000,
+              827000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 155,
+        "SHEETNO": "T6-SW-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T6-SW-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              815000,
+              830000
+            ],
+            [
+              818750,
+              830000
+            ],
+            [
+              818750,
+              827000
+            ],
+            [
+              815000,
+              827000
+            ],
+            [
+              815000,
+              830000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 156,
+        "SHEETNO": "T6-NW-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T6-NW-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              815000,
+              833000
+            ],
+            [
+              818750,
+              833000
+            ],
+            [
+              818750,
+              830000
+            ],
+            [
+              815000,
+              830000
+            ],
+            [
+              815000,
+              833000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 157,
+        "SHEETNO": "T6-NW-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T6-NW-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              815000,
+              836000
+            ],
+            [
+              818750,
+              836000
+            ],
+            [
+              818750,
+              833000
+            ],
+            [
+              815000,
+              833000
+            ],
+            [
+              815000,
+              836000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 158,
+        "SHEETNO": "T2-SW-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T2-SW-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              815000,
+              839000
+            ],
+            [
+              818750,
+              839000
+            ],
+            [
+              818750,
+              836000
+            ],
+            [
+              815000,
+              836000
+            ],
+            [
+              815000,
+              839000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 159,
+        "SHEETNO": "T14-NW-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T14-NW-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              818750,
+              809000
+            ],
+            [
+              822500,
+              809000
+            ],
+            [
+              822500,
+              806000
+            ],
+            [
+              818750,
+              806000
+            ],
+            [
+              818750,
+              809000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 160,
+        "SHEETNO": "T14-NW-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T14-NW-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              818750,
+              812000
+            ],
+            [
+              822500,
+              812000
+            ],
+            [
+              822500,
+              809000
+            ],
+            [
+              818750,
+              809000
+            ],
+            [
+              818750,
+              812000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 161,
+        "SHEETNO": "T10-SW-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T10-SW-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              818750,
+              815000
+            ],
+            [
+              822500,
+              815000
+            ],
+            [
+              822500,
+              812000
+            ],
+            [
+              818750,
+              812000
+            ],
+            [
+              818750,
+              815000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 162,
+        "SHEETNO": "T10-SW-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T10-SW-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              818750,
+              818000
+            ],
+            [
+              822500,
+              818000
+            ],
+            [
+              822500,
+              815000
+            ],
+            [
+              818750,
+              815000
+            ],
+            [
+              818750,
+              818000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 163,
+        "SHEETNO": "T10-NW-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T10-NW-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              818750,
+              821000
+            ],
+            [
+              822500,
+              821000
+            ],
+            [
+              822500,
+              818000
+            ],
+            [
+              818750,
+              818000
+            ],
+            [
+              818750,
+              821000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 164,
+        "SHEETNO": "T10-NW-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T10-NW-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              818750,
+              824000
+            ],
+            [
+              822500,
+              824000
+            ],
+            [
+              822500,
+              821000
+            ],
+            [
+              818750,
+              821000
+            ],
+            [
+              818750,
+              824000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 165,
+        "SHEETNO": "T6-SW-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T6-SW-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              818750,
+              827000
+            ],
+            [
+              822500,
+              827000
+            ],
+            [
+              822500,
+              824000
+            ],
+            [
+              818750,
+              824000
+            ],
+            [
+              818750,
+              827000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 166,
+        "SHEETNO": "T6-SW-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T6-SW-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              818750,
+              830000
+            ],
+            [
+              822500,
+              830000
+            ],
+            [
+              822500,
+              827000
+            ],
+            [
+              818750,
+              827000
+            ],
+            [
+              818750,
+              830000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 167,
+        "SHEETNO": "T6-NW-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T6-NW-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              818750,
+              833000
+            ],
+            [
+              822500,
+              833000
+            ],
+            [
+              822500,
+              830000
+            ],
+            [
+              818750,
+              830000
+            ],
+            [
+              818750,
+              833000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 168,
+        "SHEETNO": "T6-NW-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T6-NW-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              818750,
+              836000
+            ],
+            [
+              822500,
+              836000
+            ],
+            [
+              822500,
+              833000
+            ],
+            [
+              818750,
+              833000
+            ],
+            [
+              818750,
+              836000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 169,
+        "SHEETNO": "T2-SW-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T2-SW-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              818750,
+              839000
+            ],
+            [
+              822500,
+              839000
+            ],
+            [
+              822500,
+              836000
+            ],
+            [
+              818750,
+              836000
+            ],
+            [
+              818750,
+              839000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 170,
+        "SHEETNO": "T2-SW-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T2-SW-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              818750,
+              839000
+            ],
+            [
+              818750,
+              842000
+            ],
+            [
+              822500,
+              842000
+            ],
+            [
+              822500,
+              839000
+            ],
+            [
+              818750,
+              839000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 171,
+        "SHEETNO": "T11-NE-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T11-NE-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              841250,
+              821000
+            ],
+            [
+              845000,
+              821000
+            ],
+            [
+              845000,
+              818000
+            ],
+            [
+              841250,
+              818000
+            ],
+            [
+              841250,
+              821000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 172,
+        "SHEETNO": "T11-NE-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T11-NE-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              841250,
+              824000
+            ],
+            [
+              845000,
+              824000
+            ],
+            [
+              845000,
+              821000
+            ],
+            [
+              841250,
+              821000
+            ],
+            [
+              841250,
+              824000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 173,
+        "SHEETNO": "T8-NE-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T8-NE-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              852500,
+              836000
+            ],
+            [
+              856250,
+              836000
+            ],
+            [
+              856250,
+              833000
+            ],
+            [
+              852500,
+              833000
+            ],
+            [
+              852500,
+              836000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 174,
+        "SHEETNO": "T6-SE-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T6-SE-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              822500,
+              830000
+            ],
+            [
+              826250,
+              830000
+            ],
+            [
+              826250,
+              827000
+            ],
+            [
+              822500,
+              827000
+            ],
+            [
+              822500,
+              830000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 175,
+        "SHEETNO": "T6-NE-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T6-NE-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              822500,
+              833000
+            ],
+            [
+              826250,
+              833000
+            ],
+            [
+              826250,
+              830000
+            ],
+            [
+              822500,
+              830000
+            ],
+            [
+              822500,
+              833000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 176,
+        "SHEETNO": "T6-NE-A",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T6-NE-A&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              822500,
+              836000
+            ],
+            [
+              826250,
+              836000
+            ],
+            [
+              826250,
+              833000
+            ],
+            [
+              822500,
+              833000
+            ],
+            [
+              822500,
+              836000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 177,
+        "SHEETNO": "T2-SE-C",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T2-SE-C&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              822500,
+              839000
+            ],
+            [
+              826250,
+              839000
+            ],
+            [
+              826250,
+              836000
+            ],
+            [
+              822500,
+              836000
+            ],
+            [
+              822500,
+              839000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 178,
+        "SHEETNO": "T13-NW-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T13-NW-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              803750,
+              809000
+            ],
+            [
+              807500,
+              809000
+            ],
+            [
+              807500,
+              806000
+            ],
+            [
+              803750,
+              806000
+            ],
+            [
+              803750,
+              809000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 179,
+        "SHEETNO": "T13-NW-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T13-NW-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              803750,
+              812000
+            ],
+            [
+              807500,
+              812000
+            ],
+            [
+              807500,
+              809000
+            ],
+            [
+              803750,
+              809000
+            ],
+            [
+              803750,
+              812000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 180,
+        "SHEETNO": "T9-SW-D",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T9-SW-D&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              803750,
+              815000
+            ],
+            [
+              807500,
+              815000
+            ],
+            [
+              807500,
+              812000
+            ],
+            [
+              803750,
+              812000
+            ],
+            [
+              803750,
+              815000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 181,
+        "SHEETNO": "T9-SW-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T9-SW-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              803750,
+              818000
+            ],
+            [
+              807500,
+              818000
+            ],
+            [
+              807500,
+              815000
+            ],
+            [
+              803750,
+              815000
+            ],
+            [
+              803750,
+              818000
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "attributes": {
+        "OBJECTID": 182,
+        "SHEETNO": "T9-NW-B",
+        "DATE_OF_PHOTOGRAPH": "Oct 1982",
+        "DOWNLOAD_LINK": "https://open.hkmapservice.gov.hk/OpenData/directDownload?productName=DOP5000-1982&sheetName=T9-NW-B&productFormat=TIFF",
+        "Shape__Length": 13500,
+        "Shape__Area": 11250000
+      },
+      "geometry": {
+        "rings": [
+          [
+            [
+              803750,
+              824000
+            ],
+            [
+              807500,
+              824000
+            ],
+            [
+              807500,
+              821000
+            ],
+            [
+              803750,
+              821000
+            ],
+            [
+              803750,
+              824000
+            ]
+          ]
+        ]
+      }
+    }
+  ],
+  "spatialReference": {
+    "wkid": 2326
+  },
+  "fetchedAtUTC": "2026-11-19T02:58:50.185415+00:00"
+}

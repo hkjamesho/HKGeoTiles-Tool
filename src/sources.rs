@@ -1,0 +1,2345 @@
+//! Source catalogues, selection planning and job execution for every map source.
+use crate::geo::{self, Bounds, Footprint};
+use crate::geotiff::GeoTiff;
+use crate::jobs::Ctx;
+use crate::mbtiles;
+use crate::net::{self, Item};
+use crate::render::{self, RenderOpts, Resampling, Source, TileFormat};
+use anyhow::{Context, Result, anyhow, bail};
+use chrono::TimeZone;
+use rust_embed::Embed;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+
+#[derive(Embed)]
+#[folder = "assets/indexes/"]
+struct Indexes;
+
+fn asset(name: &str) -> Result<Vec<u8>> {
+    Ok(Indexes::get(name)
+        .ok_or_else(|| anyhow!("missing bundled index {name}"))?
+        .data
+        .into_owned())
+}
+
+// ----------------------------------------------------------------------------------------------
+// Configuration (keys and defaults follow the V4.7 app)
+// ----------------------------------------------------------------------------------------------
+
+fn d_work() -> String {
+    "~/Desktop/HK-Geotiles-Output".into()
+}
+fn d_name() -> String {
+    "Map".into()
+}
+fn d_zmin() -> u8 {
+    12
+}
+fn d_zmax() -> u8 {
+    16
+}
+fn d_maxc() -> u64 {
+    10_000_000
+}
+fn d_kib() -> f64 {
+    64.0
+}
+fn d_p() -> String {
+    "P".into()
+}
+fn d_single() -> String {
+    "single".into()
+}
+fn d_light() -> String {
+    "light".into()
+}
+fn d_dop() -> String {
+    "dop".into()
+}
+fn d_old600() -> String {
+    "old600".into()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub source: String,
+    pub work: String,
+    pub zmin: u8,
+    pub zmax: u8,
+    pub mbtiles: bool,
+    pub mbtiles_name: String,
+    pub dl_workers: usize,
+    pub tile_workers: usize,
+    pub tile_format: TileFormat,
+    pub resampling: Resampling,
+    pub sharpen: String,
+    pub hk80: bool,
+    pub max_candidates: u64,
+    pub zoom_batch_mode: String,
+    pub zoom_batch_ranges: String,
+    pub estimate_tile_kib: f64,
+    pub test_z: u8,
+    pub test_x: Option<u32>,
+    pub test_y: Option<u32>,
+    pub master_cutlines: String,
+    // DOP1000
+    pub years: Vec<String>,
+    pub variant: String,
+    pub bbox: Value,
+    pub limit: usize,
+    // Orthophoto
+    pub ortho_products: Vec<String>,
+    pub ortho_limit: usize,
+    pub ortho_sheets: String,
+    pub ortho_bbox: Value,
+    pub ortho_convert: bool,
+    pub ortho_naming: String,
+    // iB
+    pub ib_limit: usize,
+    pub ib_sheets: String,
+    pub ib_bbox: Value,
+    pub ib_convert: bool,
+    // Survey / OLD600
+    pub survey_catalog: String,
+    pub survey_years: Vec<String>,
+    pub survey_limit: usize,
+    pub survey_bbox: Value,
+    pub survey_sheets: String,
+    pub survey_clip: bool,
+    pub survey_border_px: u32,
+    pub survey_skip_invalid: bool,
+    pub survey_naming: String,
+    pub survey_convert: bool,
+    pub v31_mode: String,
+    pub v31_priority: String,
+    pub v31_yearmode: String,
+    pub hp1c_mode: String,
+    pub hp1c_yearmode: String,
+    pub old600_years: Vec<String>,
+    pub old600_limit: usize,
+    pub old600_bbox: Value,
+    pub old600_sheets: String,
+    pub old600_clip: bool,
+    pub old600_border_px: u32,
+    pub old600_convert: bool,
+    // Historical
+    pub historical_ids: Vec<String>,
+    pub historical_convert: bool,
+    pub historical_layout: String,
+    // Local
+    pub local_paths: Vec<String>,
+    pub local_layout: String,
+    pub dop_unknown_variant: String,
+    pub layer_name: String,
+    pub local_naming: String,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            source: d_dop(),
+            work: d_work(),
+            zmin: d_zmin(),
+            zmax: d_zmax(),
+            mbtiles: true,
+            mbtiles_name: d_name(),
+            dl_workers: 4,
+            tile_workers: 4,
+            tile_format: TileFormat::Png,
+            resampling: Resampling::Auto,
+            sharpen: d_light(),
+            hk80: true,
+            max_candidates: d_maxc(),
+            zoom_batch_mode: d_single(),
+            zoom_batch_ranges: String::new(),
+            estimate_tile_kib: d_kib(),
+            test_z: 12,
+            test_x: None,
+            test_y: None,
+            master_cutlines: String::new(),
+            years: vec!["1963".into()],
+            variant: d_p(),
+            bbox: Value::Null,
+            limit: 1,
+            ortho_products: vec!["DOP5000".into()],
+            ortho_limit: 1,
+            ortho_sheets: String::new(),
+            ortho_bbox: Value::Null,
+            ortho_convert: false,
+            ortho_naming: "source".into(),
+            ib_limit: 1,
+            ib_sheets: String::new(),
+            ib_bbox: Value::Null,
+            ib_convert: true,
+            survey_catalog: d_old600(),
+            survey_years: vec![],
+            survey_limit: 2,
+            survey_bbox: Value::Null,
+            survey_sheets: String::new(),
+            survey_clip: true,
+            survey_border_px: 0,
+            survey_skip_invalid: false,
+            survey_naming: "year".into(),
+            survey_convert: true,
+            v31_mode: "combined".into(),
+            v31_priority: "latest".into(),
+            v31_yearmode: "selected".into(),
+            hp1c_mode: "combined".into(),
+            hp1c_yearmode: "selected".into(),
+            old600_years: vec!["1922".into()],
+            old600_limit: 2,
+            old600_bbox: Value::Null,
+            old600_sheets: String::new(),
+            old600_clip: true,
+            old600_border_px: 0,
+            old600_convert: true,
+            historical_ids: vec![],
+            historical_convert: false,
+            historical_layout: "separate".into(),
+            local_paths: vec![],
+            local_layout: "auto".into(),
+            dop_unknown_variant: "separate".into(),
+            layer_name: "Local-GeoTIFF".into(),
+            local_naming: "filename".into(),
+        }
+    }
+}
+
+impl Config {
+    pub fn work_dir(&self) -> PathBuf {
+        expand(&self.work)
+    }
+    pub fn validate(&self) -> Result<()> {
+        if !(self.zmin <= self.zmax && self.zmax <= 22) {
+            bail!("Zoom 範圍須為 0–22，最小值不得大於最大值");
+        }
+        if !(1..=10_000_000).contains(&self.max_candidates) {
+            bail!("候選圖磚上限須為 1–10,000,000");
+        }
+        if !(1.0..=4096.0).contains(&self.estimate_tile_kib) {
+            bail!("每磚估算大小須為 1–4096 KiB");
+        }
+        if !matches!(self.sharpen.as_str(), "light" | "none" | "off") {
+            bail!("銳化選項不合法");
+        }
+        if self.survey_border_px > 512 || self.old600_border_px > 512 {
+            bail!("去邊像素須為 0–512");
+        }
+        mbtiles::validate_output_name(&self.mbtiles_name)?;
+        Ok(())
+    }
+    fn sharpen(&self) -> bool {
+        self.sharpen == "light"
+    }
+    pub fn render_opts(&self) -> RenderOpts {
+        RenderOpts {
+            zmin: self.zmin,
+            zmax: self.zmax,
+            format: self.tile_format,
+            resampling: self.resampling,
+            sharpen: self.sharpen(),
+            workers: self.tile_workers.clamp(1, 16),
+            max_candidates: self.max_candidates,
+        }
+    }
+    fn custom(&self, base: &str) -> Result<String> {
+        Ok(format!(
+            "{}-{base}",
+            mbtiles::validate_output_name(&self.mbtiles_name)?
+        ))
+    }
+    /// Is this a mode that renders tiles (vs download only)?
+    pub fn rendering(&self) -> bool {
+        match self.source.as_str() {
+            "historical" => self.historical_convert,
+            s if s.starts_with("ib") => self.ib_convert,
+            "ortho37" => self.ortho_convert,
+            "survey" => self.survey_convert,
+            "old600" => self.old600_convert,
+            _ => true,
+        }
+    }
+}
+
+pub fn expand(p: &str) -> PathBuf {
+    if let Some(rest) = p.strip_prefix("~/").or_else(|| (p == "~").then_some("")) {
+        if let Some(h) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+            return PathBuf::from(h).join(rest);
+        }
+    }
+    PathBuf::from(p)
+}
+
+fn digest<T: Serialize>(v: &T) -> String {
+    hex::encode(Sha256::digest(serde_json::to_vec(v).unwrap_or_default()))
+}
+
+fn sanitize(s: &str) -> String {
+    let out: String = s
+        .replace('&', "and")
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let re = regex::Regex::new("-+").unwrap();
+    re.replace_all(&out, "-").trim_matches('-').to_string()
+}
+
+fn split_sheets(s: &str) -> BTreeSet<String> {
+    s.split(|c: char| c == ',' || c == '，' || c.is_whitespace())
+        .filter(|x| !x.is_empty())
+        .map(|x| x.trim().to_uppercase())
+        .collect()
+}
+
+fn limit<T>(mut v: Vec<T>, n: usize) -> Vec<T> {
+    if n > 0 {
+        v.truncate(n);
+    }
+    v
+}
+
+// ----------------------------------------------------------------------------------------------
+// Zoom batches
+// ----------------------------------------------------------------------------------------------
+
+pub fn zoom_batches(c: &Config) -> Result<Vec<(u8, u8)>> {
+    let (lo, hi) = (c.zmin, c.zmax);
+    if lo > hi || hi > 22 {
+        bail!("Zoom 範圍須為 0–22，最小值不得大於最大值");
+    }
+    match c.zoom_batch_mode.as_str() {
+        "single" => Ok(vec![(lo, hi)]),
+        "per-level" => Ok((lo..=hi).map(|z| (z, z)).collect()),
+        "custom" => {
+            let re =
+                regex::Regex::new(r"^\s*[zZ]?(\d{1,2})(?:\s*[-–]\s*[zZ]?(\d{1,2}))?\s*$").unwrap();
+            let mut groups = vec![];
+            for t in c
+                .zoom_batch_ranges
+                .split(|ch| ",，;；\n".contains(ch))
+                .filter(|t| !t.trim().is_empty())
+            {
+                let m = re.captures(t).ok_or_else(|| {
+                    anyhow!("Zoom 分組格式不合法；請用逗號分隔，例如 10-18, 19, 20")
+                })?;
+                let a: u8 = m[1].parse()?;
+                let b: u8 = m
+                    .get(2)
+                    .map(|x| x.as_str().parse())
+                    .transpose()?
+                    .unwrap_or(a);
+                if !(lo <= a && a <= b && b <= hi) {
+                    bail!("各 Zoom 分組必須位於所選最小／最大 Zoom 內");
+                }
+                groups.push((a, b));
+            }
+            let levels: Vec<u8> = groups.iter().flat_map(|&(a, b)| a..=b).collect();
+            if levels != (lo..=hi).collect::<Vec<_>>() {
+                bail!("Zoom 分組須按升序、不重疊，並完整涵蓋所選 Zoom 範圍");
+            }
+            Ok(groups)
+        }
+        _ => bail!("Zoom 分批模式不合法"),
+    }
+}
+
+// ----------------------------------------------------------------------------------------------
+// Plans
+// ----------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Entry {
+    pub item: Item,
+    /// Exclusive footprint (HK80) used when clipping to the index neatline.
+    #[serde(skip)]
+    pub footprint: Option<Footprint>,
+    #[serde(skip)]
+    pub ring: Option<Vec<[f64; 2]>>,
+    pub year: String,
+    pub date: String,
+    pub catalog: String,
+    #[serde(skip)]
+    pub local: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Group {
+    pub name: String,
+    pub key: String,
+    #[serde(skip)]
+    pub cache: PathBuf,
+    #[serde(skip)]
+    pub out: PathBuf,
+    pub entries: Vec<Entry>,
+    pub clip: bool,
+    pub border_px: u32,
+    pub superseded: usize,
+    pub note: String,
+    /// When `true`, each downloaded TIFF becomes its own layer (historical "separate").
+    pub per_file: bool,
+    pub extra_meta: Vec<(String, String)>,
+}
+
+impl Group {
+    fn new(name: String, key: String, cache: PathBuf, out: PathBuf) -> Group {
+        Group {
+            name,
+            key,
+            cache,
+            out,
+            entries: vec![],
+            clip: false,
+            border_px: 0,
+            superseded: 0,
+            note: String::new(),
+            per_file: false,
+            extra_meta: vec![],
+        }
+    }
+}
+
+pub fn plans(c: &Config, ctx: Option<&Ctx>) -> Result<Vec<Group>> {
+    c.validate()?;
+    match c.source.as_str() {
+        "dop" => plan_dop(c, ctx),
+        "ortho37" => plan_ortho(c),
+        "ib1000" | "ib5000" | "ib10000" | "ib20000" => plan_ib(c),
+        "survey" => plan_survey(c),
+        "old600" => plan_old600(c),
+        "historical" => plan_historical(c),
+        "local" => plan_local(c),
+        s => bail!("未知圖源模式：{s}"),
+    }
+}
+
+// ----- DOP1000 (live CSDI query) ---------------------------------------------------------------
+
+pub const DOP_DATASETS: [(&str, &str); 3] = [
+    ("1963", "landsd_rcd_1637306686961_88197"),
+    ("1976", "landsd_rcd_1758165513952_61997"),
+    ("1982", "landsd_rcd_1631602354652_89898"),
+];
+
+pub fn dop_query(
+    year: &str,
+    variant: &str,
+    bbox: Option<Bounds>,
+    lim: usize,
+) -> Result<Vec<(String, String)>> {
+    let ds = DOP_DATASETS
+        .iter()
+        .find(|d| d.0 == year)
+        .ok_or_else(|| anyhow!("支援年份為 1963、1976、1982"))?
+        .1;
+    let url = format!(
+        "https://portal.csdi.gov.hk/server/rest/services/common/{ds}/FeatureServer/0/query"
+    );
+    let field = if variant == "P" {
+        "DOWNLOAD_LINK_PLAIN_IMAGE_VERSION"
+    } else {
+        "DOWNLOAD_LINK_GRID_VERSION"
+    };
+    let mut base: Vec<(&str, String)> = vec![
+        ("f", "json".into()),
+        ("where", "1=1".into()),
+        ("returnGeometry", "false".into()),
+    ];
+    if let Some(b) = bbox {
+        base.push(("geometry", format!("{},{},{},{}", b[0], b[1], b[2], b[3])));
+        base.push(("geometryType", "esriGeometryEnvelope".into()));
+        base.push(("inSR", "4326".into()));
+        base.push(("spatialRel", "esriSpatialRelIntersects".into()));
+    }
+    let mut p = base.clone();
+    p.push(("returnIdsOnly", "true".into()));
+    let ids = net::get_json(&url, &p)?;
+    let mut ids: Vec<i64> = ids["objectIds"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_i64).collect())
+        .unwrap_or_default();
+    ids.sort();
+    let ids = limit(ids, lim);
+    let mut seen: BTreeMap<String, String> = BTreeMap::new();
+    for chunk in ids.chunks(200) {
+        let mut p = base.clone();
+        p.push((
+            "objectIds",
+            chunk
+                .iter()
+                .map(|i| i.to_string())
+                .collect::<Vec<_>>()
+                .join(","),
+        ));
+        p.push(("outFields", format!("SHEETNO,{field}")));
+        let d = net::get_json(&url, &p)?;
+        let fs = d["features"].as_array().cloned().unwrap_or_default();
+        if fs.len() != chunk.len() {
+            bail!("官方索引不完整，請重試");
+        }
+        for f in fs {
+            let sheet = f["attributes"]["SHEETNO"]
+                .as_str()
+                .unwrap_or("")
+                .to_string();
+            let u = f["attributes"][field].as_str().unwrap_or("").to_string();
+            net::safe_sheet(&sheet)?;
+            if !u.starts_with("https://") {
+                bail!("下載來源必須使用 HTTPS");
+            }
+            if seen.get(&sheet).is_some_and(|x| x != &u) {
+                bail!("圖幅名稱衝突：{sheet}");
+            }
+            seen.insert(sheet, u);
+        }
+    }
+    if seen.is_empty() {
+        bail!("所選範圍沒有圖幅");
+    }
+    Ok(seen.into_iter().collect())
+}
+
+fn plan_dop(c: &Config, ctx: Option<&Ctx>) -> Result<Vec<Group>> {
+    if c.years.is_empty() {
+        bail!("請選擇至少一個 DOP1000 年份");
+    }
+    if !matches!(c.variant.as_str(), "P" | "G") {
+        bail!("版本須為 P（無格網）或 G（格網）");
+    }
+    let bbox = geo::parse_bbox(&c.bbox)?;
+    let mut out = vec![];
+    for y in &c.years {
+        if let Some(ctx) = ctx {
+            ctx.log(&format!("查詢 CSDI DOP1000 {y}{} 索引…", c.variant));
+        }
+        let rows = dop_query(y, &c.variant, bbox, c.limit)?;
+        let series = format!("DOP1000-{y}{}", c.variant);
+        let name = if c.mbtiles_name == "Map" {
+            series.clone()
+        } else {
+            c.custom(&series)?
+        };
+        let folder = c.work_dir().join(&series);
+        let key = digest(&rows)[..20].to_string();
+        let mut g = Group::new(
+            name,
+            key.clone(),
+            folder.clone(),
+            folder.join("Selections").join(&key),
+        );
+        g.entries = rows
+            .into_iter()
+            .map(|(sheet, url)| Entry {
+                item: Item {
+                    id: sheet.clone(),
+                    sheet,
+                    url,
+                    cache: None,
+                },
+                footprint: None,
+                ring: None,
+                year: y.clone(),
+                date: String::new(),
+                catalog: "dop1000".into(),
+                local: None,
+            })
+            .collect();
+        out.push(g);
+    }
+    Ok(out)
+}
+
+// ----- Orthophoto (bundled HK80 indexes) -------------------------------------------------------
+
+pub const ORTHO: [(&str, &str, &str); 3] = [
+    ("DOP5000", "landsd_rcd_1637306839277_11815", "0.2 m"),
+    ("DOP5000-1982", "landsd_rcd_1671589976272_67085", "0.3 m"),
+    ("TDOP", "landsd_rcd_1701762716904_4826", "0.25 m"),
+];
+
+#[derive(Clone, Debug)]
+pub struct IndexRow {
+    pub oid: i64,
+    pub sheet: String,
+    pub url: String,
+    pub year: String,
+    pub date: String,
+    pub edition: i64,
+    pub ring_ll: Vec<[f64; 2]>,
+    pub footprint: Option<Footprint>,
+    pub catalog: String,
+    pub variant: String,
+}
+
+fn ortho_rows(c: &Config, product: &str) -> Result<Vec<IndexRow>> {
+    let local = c
+        .work_dir()
+        .join("OrthophotosV37/Indexes")
+        .join(format!("{product}.json"));
+    let bytes =
+        std::fs::read(&local).or_else(|_| asset(&format!("ortho-indexes/{product}.json")))?;
+    let d: Value = serde_json::from_slice(&bytes)?;
+    let mut rows = vec![];
+    for f in d["features"]
+        .as_array()
+        .ok_or_else(|| anyhow!("ortho index"))?
+    {
+        let a = &f["attributes"];
+        let ring: Vec<[f64; 2]> = serde_json::from_value(f["geometry"]["rings"][0].clone())?;
+        let fp = Footprint::from_hk80_ring(ring.clone())?;
+        let ring_ll = fp.to_lonlat_ring()?;
+        rows.push(IndexRow {
+            oid: a["OBJECTID"].as_i64().unwrap_or(0),
+            sheet: a["SHEETNO"].as_str().unwrap_or("").to_string(),
+            url: a["DOWNLOAD_LINK"].as_str().unwrap_or("").to_string(),
+            year: a["YEAR_OF_RELEASE"]
+                .as_i64()
+                .map(|y| y.to_string())
+                .unwrap_or_default(),
+            date: a["DATE_OF_PHOTOGRAPH"].as_str().unwrap_or("").to_string(),
+            edition: 0,
+            ring_ll,
+            footprint: Some(fp),
+            catalog: product.into(),
+            variant: String::new(),
+        });
+    }
+    Ok(rows)
+}
+
+fn filter_rows(rows: Vec<IndexRow>, sheets: &str, bbox: &Value) -> Result<Vec<IndexRow>> {
+    let wanted = split_sheets(sheets);
+    let bbox = geo::parse_bbox(bbox)?;
+    let known: BTreeSet<String> = rows
+        .iter()
+        .flat_map(|r| {
+            r.sheet
+                .split(',')
+                .map(|s| s.trim().to_uppercase())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let unknown: Vec<_> = wanted.difference(&known).cloned().collect();
+    if !unknown.is_empty() {
+        bail!("索引內沒有圖幅：{}", unknown.join(", "));
+    }
+    Ok(rows
+        .into_iter()
+        .filter(|r| {
+            wanted.is_empty()
+                || r.sheet
+                    .split(',')
+                    .any(|s| wanted.contains(&s.trim().to_uppercase()))
+        })
+        .filter(|r| bbox.is_none_or(|b| geo::ring_intersects_bbox(&r.ring_ll, &b)))
+        .collect())
+}
+
+fn plan_ortho(c: &Config) -> Result<Vec<Group>> {
+    if c.ortho_products.is_empty() {
+        bail!("請選擇至少一個正射影像產品");
+    }
+    let mut out = vec![];
+    for p in &c.ortho_products {
+        if !ORTHO.iter().any(|o| o.0 == p) {
+            bail!("未知正射影像產品：{p}");
+        }
+        let mut rows = filter_rows(ortho_rows(c, p)?, &c.ortho_sheets, &c.ortho_bbox)?;
+        rows.sort_by(|a, b| (&a.sheet, a.oid).cmp(&(&b.sheet, b.oid)));
+        let rows = limit(rows, c.ortho_limit);
+        let mut by_year: BTreeMap<String, Vec<IndexRow>> = BTreeMap::new();
+        for r in rows {
+            by_year.entry(r.year.clone()).or_default().push(r);
+        }
+        for (year, rows) in by_year {
+            let label = format!("{p}-{year}");
+            let name = if c.ortho_naming == "custom" {
+                c.custom(&label)?
+            } else {
+                label.clone()
+            };
+            let key = digest(
+                &rows
+                    .iter()
+                    .map(|r| (&r.sheet, &r.url, r.oid))
+                    .collect::<Vec<_>>(),
+            )[..20]
+                .to_string();
+            let cache = c.work_dir().join("OrthophotosV37").join(p).join("Cache");
+            let out_base = c
+                .work_dir()
+                .join("OrthophotosV37")
+                .join(p)
+                .join(&label)
+                .join(format!("Selection-{key}"));
+            let mut g = Group::new(name, key, cache, out_base);
+            g.note = format!("{p} 發佈年份 {year}；白色不視作透明");
+            g.entries = rows.into_iter().map(|r| entry_from(r, None)).collect();
+            out.push(g);
+        }
+    }
+    if out.is_empty() {
+        bail!("所選範圍沒有正射影像圖幅");
+    }
+    Ok(out)
+}
+
+fn entry_from(r: IndexRow, cache: Option<String>) -> Entry {
+    Entry {
+        item: Item {
+            id: if r.oid != 0 {
+                r.oid.to_string()
+            } else {
+                r.sheet.clone()
+            },
+            sheet: r.sheet.replace(',', "_"),
+            url: r.url,
+            cache,
+        },
+        footprint: r.footprint,
+        ring: Some(r.ring_ll),
+        year: r.year,
+        date: r.date,
+        catalog: r.catalog,
+        local: None,
+    }
+}
+
+// ----- iB topographic maps -------------------------------------------------------------------
+
+pub const IB: [(&str, &str); 4] = [
+    ("ib1000", "iB1000"),
+    ("ib5000", "iB5000"),
+    ("ib10000", "iB10000"),
+    ("ib20000", "iB20000"),
+];
+
+pub fn ib_rows(kind: &str) -> Result<Vec<IndexRow>> {
+    let d: Value = serde_json::from_slice(&asset(&format!("ib-indexes/{kind}.json"))?)?;
+    let product = IB
+        .iter()
+        .find(|x| x.0 == kind)
+        .ok_or_else(|| anyhow!("未知 iB 產品"))?
+        .1;
+    let mut rows = vec![];
+    for f in d["features"]
+        .as_array()
+        .ok_or_else(|| anyhow!("ib index"))?
+    {
+        let p = &f["properties"];
+        let ring: Vec<[f64; 2]> = serde_json::from_value(f["geometry"]["coordinates"][0].clone())?;
+        // iB sheets are HK80 grid rectangles: snap the projected index bounds to whole metres.
+        let mut fp = Footprint::from_lonlat_ring(&ring)?;
+        fp = Footprint::rect(fp.bounds.map(f64::round));
+        let rev = p["REVISIONDATE"].as_str().unwrap_or("");
+        let date = rev.split('/').rev().collect::<Vec<_>>().join("");
+        rows.push(IndexRow {
+            oid: p["OBJECTID"].as_i64().unwrap_or(0),
+            sheet: p["SHEETNO"].as_str().unwrap_or("").to_string(),
+            url: p["TIFF"].as_str().unwrap_or("").to_string(),
+            year: date.get(..4).unwrap_or("").to_string(),
+            date,
+            edition: 0,
+            ring_ll: ring,
+            footprint: Some(fp),
+            catalog: product.into(),
+            variant: String::new(),
+        });
+    }
+    Ok(rows)
+}
+
+fn plan_ib(c: &Config) -> Result<Vec<Group>> {
+    let product = IB.iter().find(|x| x.0 == c.source).unwrap().1;
+    let mut rows = filter_rows(ib_rows(&c.source)?, &c.ib_sheets, &c.ib_bbox)?;
+    rows.sort_by(|a, b| a.sheet.cmp(&b.sheet));
+    let rows = limit(rows, c.ib_limit);
+    if rows.is_empty() {
+        bail!("所選範圍沒有 iB 圖幅");
+    }
+    let key =
+        digest(&rows.iter().map(|r| (&r.sheet, &r.url)).collect::<Vec<_>>())[..20].to_string();
+    let base = c.work_dir().join("IBMapsV42").join(product);
+    let name = if c.mbtiles_name == "Map" {
+        product.to_string()
+    } else {
+        c.custom(product)?
+    };
+    let mut g = Group::new(
+        name,
+        key.clone(),
+        base.join("Cache"),
+        base.join(format!("Selection-{key}")),
+    );
+    g.clip = true;
+    g.entries = rows.into_iter().map(|r| entry_from(r, None)).collect();
+    Ok(vec![g])
+}
+
+// ----- Survey sheets ------------------------------------------------------------------------
+
+pub struct CatalogSpec {
+    pub key: &'static str,
+    pub dataset: &'static str,
+    pub title: &'static str,
+    pub product: &'static str,
+    pub layer: &'static str,
+    pub storage: &'static str,
+    pub variant: &'static str,
+}
+
+pub const CATALOGS: [CatalogSpec; 8] = [
+    CatalogSpec {
+        key: "old600",
+        dataset: "landsd_rcd_1631584892859_72892",
+        title: "1:600 · OLD600（1922、1935）",
+        product: "OLD600",
+        layer: "OLD600",
+        storage: "old600",
+        variant: "standard",
+    },
+    CatalogSpec {
+        key: "t600-supplied",
+        dataset: "user-supplied-T600",
+        title: "1:600 · T600（使用者提供索引）",
+        product: "T600",
+        layer: "T600",
+        storage: "t600-supplied",
+        variant: "standard",
+    },
+    CatalogSpec {
+        key: "t1200",
+        dataset: "landsd_rcd_1639990901210_47291",
+        title: "1:1,200 · T1200（1950–1980s）",
+        product: "T1200",
+        layer: "T1200",
+        storage: "t1200",
+        variant: "standard",
+    },
+    CatalogSpec {
+        key: "t1200-contour",
+        dataset: "landsd_rcd_1639990901210_47291",
+        title: "1:1,200 · T1200 等高線版",
+        product: "T1200",
+        layer: "T1200-contour",
+        storage: "t1200",
+        variant: "contour",
+    },
+    CatalogSpec {
+        key: "t1200-detail",
+        dataset: "landsd_rcd_1639990901210_47291",
+        title: "1:1,200 · T1200 詳圖版",
+        product: "T1200",
+        layer: "T1200-detail",
+        storage: "t1200",
+        variant: "detail",
+    },
+    CatalogSpec {
+        key: "hp1c-60",
+        dataset: "landsd_rcd_1640047202071_61921",
+        title: "1:1,000 · HP1C（1960–1970s）",
+        product: "HP1C",
+        layer: "HP1C-1960s1970s",
+        storage: "hp1c-60",
+        variant: "standard",
+    },
+    CatalogSpec {
+        key: "hp1c-80",
+        dataset: "landsd_rcd_1640047456225_68329",
+        title: "1:1,000 · HP1C（1980–1990s）",
+        product: "HP1C",
+        layer: "HP1C-1980s1990s",
+        storage: "hp1c-80",
+        variant: "standard",
+    },
+    CatalogSpec {
+        key: "hp1c-2000",
+        dataset: "landsd_rcd_1671592436814_1059",
+        title: "1:1,000 · HP1C（2000 起）",
+        product: "HP1C",
+        layer: "HP1C-2000s",
+        storage: "hp1c-2000",
+        variant: "standard",
+    },
+];
+
+pub fn spec(key: &str) -> Result<&'static CatalogSpec> {
+    CATALOGS
+        .iter()
+        .find(|s| s.key == key)
+        .ok_or_else(|| anyhow!("請選擇有效的官方舊測量圖系列"))
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Invalid {
+    pub oid: i64,
+    pub sheet: String,
+    pub year: String,
+    pub reason: String,
+}
+
+pub struct Catalog {
+    pub rows: Vec<IndexRow>,
+    pub invalid: Vec<Invalid>,
+    pub retrieved: String,
+}
+
+fn hk_date(ms: f64) -> String {
+    chrono_tz::Asia::Hong_Kong
+        .timestamp_millis_opt(ms as i64)
+        .single()
+        .map(|d| d.format("%Y%m%d").to_string())
+        .unwrap_or_default()
+}
+
+fn normalize_survey(f: &Value, s: &CatalogSpec) -> Result<IndexRow> {
+    let a = &f["attributes"];
+    let sheet = a["SHEETNO"]
+        .as_str()
+        .ok_or_else(|| anyhow!("SHEETNO"))?
+        .to_uppercase();
+    let re_sheet = regex::Regex::new(r"^[A-Z0-9]+(?:-[A-Z0-9]+)+$").unwrap();
+    if !sheet.split(',').all(|p| re_sheet.is_match(p.trim())) {
+        bail!("不安全的圖幅名稱");
+    }
+    let url_s = a["GeoTiff"].as_str().ok_or_else(|| anyhow!("GeoTiff"))?;
+    let date = hk_date(
+        a["EDITION_DATE"]
+            .as_f64()
+            .ok_or_else(|| anyhow!("EDITION_DATE"))?,
+    );
+    let u = url::Url::parse(url_s)?;
+    let q: HashMap<String, String> = u.query_pairs().into_owned().collect();
+    let ed = q.get("editionDate").cloned().unwrap_or_default();
+    let re =
+        regex::Regex::new(r"(?i)^(\d{4})(\d{2})?(\d{2})?([A-Z])?(?:_(contour|detail))?$").unwrap();
+    let m = re
+        .captures(&ed)
+        .ok_or_else(|| anyhow!("官方網址 editionDate 不合法：{sheet}"))?;
+    let datepart: String = (1..=3)
+        .filter_map(|i| m.get(i))
+        .map(|x| x.as_str())
+        .collect();
+    let variant = m
+        .get(5)
+        .map(|x| x.as_str().to_lowercase())
+        .unwrap_or_else(|| "standard".into());
+    let dl_sheet = q.get("sheetName").cloned().unwrap_or_default();
+    if u.scheme() != "https"
+        || u.host_str() != Some("open.hkmapservice.gov.hk")
+        || u.path() != "/OpenData/directDownload"
+        || q.get("productName").map(String::as_str) != Some(s.product)
+        || !sheet.split(',').any(|p| p.trim() == dl_sheet)
+        || ed.get(..4) != date.get(..4)
+        || q.get("productFormat").map(String::as_str).unwrap_or("TIFF") != "TIFF"
+    {
+        bail!("官方舊測量圖網址／版本年與索引不符：{sheet}");
+    }
+    let mut precision = datepart[..4].to_string();
+    if datepart.len() >= 6 && &datepart[4..6] != "00" {
+        precision.push_str(&datepart[4..6]);
+    }
+    if datepart.len() == 8 && &datepart[6..] != "00" {
+        precision = datepart.clone();
+    }
+    if !date.starts_with(&precision) {
+        bail!("下載版本日期與索引日期不符：{sheet}");
+    }
+    let rings = f["geometry"]["rings"]
+        .as_array()
+        .ok_or_else(|| anyhow!("geometry"))?;
+    if rings.len() != 1 {
+        bail!("只支援單環圖幅 Polygon");
+    }
+    let ring: Vec<[f64; 2]> = serde_json::from_value(rings[0].clone())?;
+    if ring.len() < 4
+        || ring
+            .iter()
+            .any(|p| !(113.0 < p[0] && p[0] < 116.0 && 21.0 < p[1] && p[1] < 24.0))
+    {
+        bail!("舊測量圖坐標不合理");
+    }
+    Ok(IndexRow {
+        oid: a["OBJECTID"].as_i64().unwrap_or(0),
+        sheet,
+        url: url_s.into(),
+        year: date[..4].into(),
+        date,
+        edition: a["EDITION"].as_i64().unwrap_or(0),
+        footprint: None,
+        ring_ll: ring,
+        catalog: s.key.into(),
+        variant,
+    })
+}
+
+pub fn catalog(key: &str, work: Option<&Path>) -> Result<Arc<Catalog>> {
+    static CACHE: OnceLock<
+        parking_lot::Mutex<HashMap<String, (Option<std::time::SystemTime>, Arc<Catalog>)>>,
+    > = OnceLock::new();
+    let s = spec(key)?;
+    let local = work
+        .map(|w| w.join("SurveyIndex").join(format!("{}.json.gz", s.storage)))
+        .filter(|p| p.is_file() && s.key != "t600-supplied");
+    let mtime = local
+        .as_ref()
+        .and_then(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
+    let ck = format!("{key}|{:?}", local);
+    if let Some((t, c)) = CACHE.get_or_init(Default::default).lock().get(&ck) {
+        if *t == mtime {
+            return Ok(c.clone());
+        }
+    }
+    let gz = match &local {
+        Some(p) => std::fs::read(p)?,
+        None => asset(&format!("survey-catalogs/{}.json.gz", s.storage))?,
+    };
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&gz[..]), &mut text)?;
+    let d: Value = serde_json::from_str(&text)?;
+    if d["dataset"].as_str() != Some(s.dataset) {
+        bail!("官方索引系列不符");
+    }
+    let feats = d["features"]
+        .as_array()
+        .ok_or_else(|| anyhow!("features"))?;
+    let oids: BTreeSet<i64> = feats
+        .iter()
+        .filter_map(|f| f["attributes"]["OBJECTID"].as_i64())
+        .collect();
+    if oids.len() != feats.len() {
+        bail!("官方索引存在重複 OBJECTID");
+    }
+    let (mut rows, mut invalid) = (vec![], vec![]);
+    for f in feats {
+        match normalize_survey(f, s) {
+            Ok(r) if r.variant == s.variant => rows.push(r),
+            Ok(_) => {}
+            Err(e) => {
+                let a = &f["attributes"];
+                let date = hk_date(a["EDITION_DATE"].as_f64().unwrap_or(0.0));
+                if s.variant == "standard" {
+                    invalid.push(Invalid {
+                        oid: a["OBJECTID"].as_i64().unwrap_or(0),
+                        sheet: a["SHEETNO"].as_str().unwrap_or("").into(),
+                        year: date.get(..4).unwrap_or("").into(),
+                        reason: e.to_string(),
+                    });
+                }
+            }
+        }
+    }
+    let cat = Arc::new(Catalog {
+        rows,
+        invalid,
+        retrieved: d["retrievedAt"].as_str().unwrap_or("").into(),
+    });
+    CACHE
+        .get_or_init(Default::default)
+        .lock()
+        .insert(ck, (mtime, cat.clone()));
+    Ok(cat)
+}
+
+/// Latest dated edition (then highest edition number) per sheet within the same year.
+pub fn latest(rows: Vec<IndexRow>) -> Result<Vec<IndexRow>> {
+    let mut g: BTreeMap<(String, String), IndexRow> = BTreeMap::new();
+    for r in rows {
+        let k = (r.year.clone(), r.sheet.clone());
+        match g.get(&k) {
+            None => {
+                g.insert(k, r);
+            }
+            Some(o) => {
+                let (rn, on) = ((&r.date, r.edition), (&o.date, o.edition));
+                if rn > on {
+                    g.insert(k, r);
+                } else if rn == on && r.url != o.url {
+                    bail!("同年同圖幅同日期／版次有不同下載，須人工核對：{}", r.sheet);
+                }
+            }
+        }
+    }
+    Ok(g.into_values().collect())
+}
+
+fn with_footprints(rows: Vec<IndexRow>) -> Result<Vec<IndexRow>> {
+    rows.into_iter()
+        .map(|mut r| {
+            r.footprint = Some(
+                Footprint::from_lonlat_ring(&r.ring_ll)
+                    .with_context(|| format!("{} 有效地圖範圍不合法", r.sheet))?,
+            );
+            Ok(r)
+        })
+        .collect()
+}
+
+struct SurveySel<'a> {
+    years: &'a [String],
+    sheets: &'a str,
+    bbox: &'a Value,
+    limit: usize,
+    skip_invalid: bool,
+}
+
+fn select_survey(
+    cat: &Catalog,
+    sel: &SurveySel,
+    all_years: bool,
+) -> Result<(BTreeMap<String, (Vec<IndexRow>, usize)>, Vec<Invalid>)> {
+    let available: BTreeSet<&str> = cat.rows.iter().map(|r| r.year.as_str()).collect();
+    let years: Vec<String> = if all_years {
+        available.iter().map(|s| s.to_string()).collect()
+    } else {
+        sel.years.to_vec()
+    };
+    if years.is_empty() || years.iter().any(|y| !available.contains(y.as_str())) {
+        bail!("請選擇此系列索引內的版本年份");
+    }
+    let wanted = split_sheets(sel.sheets);
+    let bbox = geo::parse_bbox(sel.bbox)?;
+    let in_years = |y: &str| years.iter().any(|x| x == y);
+    let known: BTreeSet<String> = cat
+        .rows
+        .iter()
+        .filter(|r| in_years(&r.year))
+        .flat_map(|r| {
+            r.sheet
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let unknown: Vec<_> = wanted.difference(&known).cloned().collect();
+    if !unknown.is_empty() {
+        bail!("所選年份未有圖幅：{}", unknown.join(", "));
+    }
+    let hit = |r: &IndexRow| {
+        (wanted.is_empty() || r.sheet.split(',').any(|s| wanted.contains(s.trim())))
+            && bbox.is_none_or(|b| geo::ring_intersects_bbox(&r.ring_ll, &b))
+    };
+    let affected: Vec<Invalid> = cat
+        .invalid
+        .iter()
+        .filter(|i| {
+            in_years(&i.year)
+                && (wanted.is_empty() || i.sheet.split(',').any(|s| wanted.contains(s.trim())))
+        })
+        .cloned()
+        .collect();
+    if !affected.is_empty() && !sel.skip_invalid {
+        bail!(
+            "官方索引含無效下載記錄：{}；請先核對並勾選「略過異常圖幅」。不會改猜網址或以舊版本補圖。",
+            affected
+                .iter()
+                .map(|i| format!("{} / {}", i.sheet, i.year))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    let blocked: BTreeSet<(String, String)> = cat
+        .invalid
+        .iter()
+        .map(|i| (i.year.clone(), i.sheet.clone()))
+        .collect();
+    let mut out = BTreeMap::new();
+    for y in years.iter().collect::<BTreeSet<_>>() {
+        let raw: Vec<IndexRow> = cat
+            .rows
+            .iter()
+            .filter(|r| {
+                &r.year == y && !blocked.contains(&(r.year.clone(), r.sheet.clone())) && hit(r)
+            })
+            .cloned()
+            .collect();
+        let n_raw = raw.len();
+        let sel_rows = limit(latest(raw)?, sel.limit);
+        if sel_rows.is_empty() {
+            if all_years {
+                continue;
+            }
+            bail!("{y} 年沒有符合篩選的圖幅；請調整範圍或取消該年");
+        }
+        let superseded = n_raw.saturating_sub(sel_rows.len());
+        out.insert(y.clone(), (with_footprints(sel_rows)?, superseded));
+    }
+    Ok((out, affected))
+}
+
+fn survey_group(
+    c: &Config,
+    name: String,
+    cache: PathBuf,
+    out: PathBuf,
+    rows: Vec<IndexRow>,
+    clip: bool,
+    border: u32,
+    cache_by_oid: bool,
+) -> Group {
+    let key = digest(&json!({"records": rows.iter().map(|r| (&r.sheet, &r.url, r.oid, &r.catalog)).collect::<Vec<_>>(), "clip": clip, "border": border, "policy": "v26-same-year-map-only-exclusive-pixels"}))[..20].to_string();
+    let mut g = Group::new(name, key.clone(), cache, out.join(&key));
+    g.clip = clip;
+    g.border_px = border;
+    let _ = c;
+    g.entries = rows
+        .into_iter()
+        .map(|r| {
+            let cache = cache_by_oid.then(|| format!("Revisions/{}", r.oid));
+            let mut e = entry_from(r.clone(), cache);
+            e.item.id = format!("{}:{}", r.catalog, r.oid);
+            e
+        })
+        .collect();
+    g
+}
+
+fn plan_survey(c: &Config) -> Result<Vec<Group>> {
+    let work = c.work_dir();
+    match c.survey_catalog.as_str() {
+        "combined-v31" => {
+            return plan_composite(
+                c,
+                &["t600-supplied", "t1200"],
+                "CompositeV31",
+                "T600-T1200",
+                &c.v31_mode,
+                c.v31_yearmode == "all",
+            );
+        }
+        "hp1c-v34" => {
+            return plan_composite(
+                c,
+                &["hp1c-60", "hp1c-80", "hp1c-2000"],
+                "CompositeV34",
+                "HP1C",
+                &c.hp1c_mode,
+                c.hp1c_yearmode == "all",
+            );
+        }
+        _ => {}
+    }
+    let s = spec(&c.survey_catalog)?;
+    let cat = catalog(s.key, Some(&work))?;
+    let sel = SurveySel {
+        years: &c.survey_years,
+        sheets: &c.survey_sheets,
+        bbox: &c.survey_bbox,
+        limit: c.survey_limit,
+        skip_invalid: c.survey_skip_invalid,
+    };
+    let (years, _) = select_survey(&cat, &sel, false)?;
+    let mut out = vec![];
+    for (y, (rows, superseded)) in years {
+        let layer = format!("{}-{y}", s.layer);
+        let name = match c.survey_naming.as_str() {
+            "custom" => c.custom(&layer)?,
+            "year" => layer,
+            _ => bail!("舊測量圖命名選項不合法"),
+        };
+        let base = work.join("SurveySheets").join(s.key).join(&y);
+        let mut g = survey_group(
+            c,
+            name,
+            base.clone(),
+            base.join("Merged"),
+            rows,
+            c.survey_clip,
+            c.survey_border_px,
+            true,
+        );
+        g.superseded = superseded;
+        g.note = format!(
+            "{} 幅 → 同一圖層；同年較舊修訂略過 {superseded} 筆",
+            g.entries.len()
+        );
+        out.push(g);
+    }
+    Ok(out)
+}
+
+fn plan_old600(c: &Config) -> Result<Vec<Group>> {
+    let work = c.work_dir();
+    let cat = catalog("old600", Some(&work))?;
+    let sel = SurveySel {
+        years: &c.old600_years,
+        sheets: &c.old600_sheets,
+        bbox: &c.old600_bbox,
+        limit: c.old600_limit,
+        skip_invalid: true,
+    };
+    let (years, _) = select_survey(&cat, &sel, false)?;
+    let mut out = vec![];
+    for (y, (rows, superseded)) in years {
+        let layer = format!("OLD600-{y}");
+        let name = if c.mbtiles_name == "Map" {
+            layer
+        } else {
+            c.custom(&layer)?
+        };
+        let base = work.join("OLD600").join(&y);
+        let mut g = survey_group(
+            c,
+            name,
+            base.clone(),
+            base.join("Merged"),
+            rows,
+            c.old600_clip,
+            c.old600_border_px,
+            false,
+        );
+        g.superseded = superseded;
+        out.push(g);
+    }
+    Ok(out)
+}
+
+/// T600+T1200 (V3.1) and multi-period HP1C (V3.4) composites: ownership follows the priority order.
+fn plan_composite(
+    c: &Config,
+    keys: &[&str],
+    folder: &str,
+    label: &str,
+    mode: &str,
+    all_years: bool,
+) -> Result<Vec<Group>> {
+    let work = c.work_dir();
+    let mut per_cat: Vec<(&CatalogSpec, BTreeMap<String, (Vec<IndexRow>, usize)>)> = vec![];
+    for k in keys {
+        let s = spec(k)?;
+        let cat = catalog(k, Some(&work))?;
+        let avail: BTreeSet<String> = cat.rows.iter().map(|r| r.year.clone()).collect();
+        let years: Vec<String> = c
+            .survey_years
+            .iter()
+            .filter(|y| avail.contains(*y))
+            .cloned()
+            .collect();
+        if years.is_empty() && !all_years {
+            continue;
+        }
+        let sel = SurveySel {
+            years: &years,
+            sheets: "",
+            bbox: &c.survey_bbox,
+            limit: 0,
+            skip_invalid: true,
+        };
+        let wanted = split_sheets(&c.survey_sheets);
+        let (mut ys, _) = select_survey(&cat, &sel, all_years)?;
+        if !wanted.is_empty() {
+            for (rows, _) in ys.values_mut() {
+                rows.retain(|r| r.sheet.split(',').any(|x| wanted.contains(x.trim())));
+            }
+            ys.retain(|_, v| !v.0.is_empty());
+        }
+        per_cat.push((s, ys));
+    }
+    if per_cat.iter().all(|(_, y)| y.is_empty()) {
+        bail!("所選年份／範圍沒有圖幅");
+    }
+    let prio = |r: &IndexRow| -> (i32, std::cmp::Reverse<String>) {
+        let cat_rank = if c.v31_priority == "t600" && r.catalog == "t600-supplied" {
+            0
+        } else {
+            1
+        };
+        (cat_rank, std::cmp::Reverse(r.date.clone()))
+    };
+    let base = work.join("SurveySheets").join(folder);
+    let mut out = vec![];
+    let mut push = |name: String, mut rows: Vec<IndexRow>| -> Result<()> {
+        rows.sort_by(|a, b| prio(a).cmp(&prio(b)).then(a.sheet.cmp(&b.sheet)));
+        let rows = limit(rows, c.survey_limit);
+        let name = if c.survey_naming == "custom" {
+            c.custom(&name)?
+        } else {
+            name
+        };
+        let mut g = survey_group(
+            c,
+            name,
+            base.join("Cache"),
+            base.clone(),
+            rows,
+            c.survey_clip,
+            c.survey_border_px,
+            false,
+        );
+        for e in &mut g.entries {
+            e.item.cache = Some(format!("{}/{}", e.catalog, e.item.id.replace(':', "-")));
+        }
+        g.note = "混合圖層：重疊處由優先次序較高的版本擁有（不混色）".into();
+        out.push(g);
+        Ok(())
+    };
+    let separate = matches!(mode, "separate" | "separate-years");
+    if separate {
+        for (s, ys) in &per_cat {
+            for (y, (rows, _)) in ys {
+                push(format!("{}-{y}", s.layer), rows.clone())?;
+            }
+        }
+    } else {
+        let rows: Vec<IndexRow> = per_cat
+            .iter()
+            .flat_map(|(_, ys)| ys.values().flat_map(|(r, _)| r.clone()))
+            .collect();
+        let years: BTreeSet<&String> = per_cat.iter().flat_map(|(_, ys)| ys.keys()).collect();
+        let span = match (years.first(), years.last()) {
+            (Some(a), Some(b)) if a != b => format!("{a}-{b}"),
+            (Some(a), _) => a.to_string(),
+            _ => String::new(),
+        };
+        push(format!("{label}-{span}"), rows)?;
+    }
+    Ok(out)
+}
+
+// ----- Historical maps --------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HistRecord {
+    pub id: String,
+    pub title: String,
+    pub name: String,
+    pub url: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub resource_url: String,
+}
+
+pub fn historical_catalog() -> Result<Vec<HistRecord>> {
+    let d: Value = serde_json::from_slice(&asset("historical_catalog.json")?)?;
+    Ok(serde_json::from_value(d["records"].clone())?)
+}
+
+/// Validate an UrbanTown catalogue id and return its `UrbanTown-{Title-YYYY}` prefix.
+pub fn urban_town_prefix(id: &str) -> Result<String> {
+    let r = historical_catalog()?
+        .into_iter()
+        .find(|r| r.id == id && id.starts_with("UrbanTown-"))
+        .ok_or_else(|| anyhow!("請選擇有效的舊市區／市鎮地圖版本。"))?;
+    let t = sanitize(&r.title.replace('·', "-"));
+    if !regex::Regex::new("-[0-9]{4}$").unwrap().is_match(&t) {
+        bail!("市鎮地圖索引缺少明確版本年份。");
+    }
+    Ok(format!("UrbanTown-{t}"))
+}
+
+pub fn layer_id(name: &str) -> String {
+    let h = hex::encode(Sha256::digest(name.as_bytes()));
+    format!(
+        "{}-{}",
+        sanitize(name).chars().take(80).collect::<String>(),
+        &h[..8]
+    )
+}
+
+fn plan_historical(c: &Config) -> Result<Vec<Group>> {
+    let cat = historical_catalog()?;
+    if c.historical_ids.is_empty() {
+        bail!("請選擇至少一個歷史地圖下載包");
+    }
+    if !matches!(c.historical_layout.as_str(), "separate" | "merged") {
+        bail!("歷史地圖圖層選項不合法");
+    }
+    let mut out = vec![];
+    for id in &c.historical_ids {
+        let r = cat
+            .iter()
+            .find(|r| &r.id == id)
+            .ok_or_else(|| anyhow!("歷史下載包選取不合法：{id}"))?;
+        let base = c.work_dir().join("Historical").join(&r.id);
+        let name = if r.id.starts_with("UrbanTown-") {
+            let n = format!("UrbanTown-{}", sanitize(&r.title));
+            if c.mbtiles_name == "Map" {
+                n
+            } else {
+                c.custom(&n)?
+            }
+        } else if c.mbtiles_name == "Map" {
+            r.id.clone()
+        } else {
+            c.custom(&r.id)?
+        };
+        let merged = c.historical_layout == "merged";
+        let mut g = Group::new(
+            name.clone(),
+            r.id.clone(),
+            base.clone(),
+            if merged {
+                base.join("Merged").join(format!("{}-Merged", r.id))
+            } else {
+                base.join("Layers")
+            },
+        );
+        g.per_file = !merged;
+        g.note = r.title.clone();
+        g.entries.push(Entry {
+            item: Item {
+                id: r.id.clone(),
+                sheet: r.id.clone(),
+                url: r.url.clone(),
+                cache: None,
+            },
+            footprint: None,
+            ring: None,
+            year: String::new(),
+            date: String::new(),
+            catalog: "historical".into(),
+            local: None,
+        });
+        if r.id.starts_with("UrbanTown-") {
+            g.extra_meta
+                .push(("hk_geotiles_urbantown".into(), r.id.clone()));
+        }
+        out.push(g);
+    }
+    Ok(out)
+}
+
+// ----- Local GeoTIFFs ---------------------------------------------------------------------
+
+pub fn local_paths(inputs: &[String]) -> Result<Vec<PathBuf>> {
+    let mut out = BTreeSet::new();
+    for i in inputs {
+        let p = expand(i.trim());
+        if p.is_dir() {
+            walk(&p, &mut out, 0)?;
+        } else if p.is_file() {
+            out.insert(p);
+        } else if !i.trim().is_empty() {
+            bail!("找不到檔案或資料夾：{}", p.display());
+        }
+    }
+    Ok(out.into_iter().collect())
+}
+
+fn walk(dir: &Path, out: &mut BTreeSet<PathBuf>, depth: usize) -> Result<()> {
+    if depth > 8 {
+        return Ok(());
+    }
+    for e in std::fs::read_dir(dir)?.flatten() {
+        let p = e.path();
+        let n = e.file_name().to_string_lossy().to_string();
+        if n.starts_with('.') || n == "xyz" {
+            continue;
+        }
+        if p.is_dir() {
+            walk(&p, out, depth + 1)?;
+        } else if p
+            .extension()
+            .is_some_and(|x| x.eq_ignore_ascii_case("tif") || x.eq_ignore_ascii_case("tiff"))
+        {
+            out.insert(p);
+        }
+    }
+    Ok(())
+}
+
+fn plan_local(c: &Config) -> Result<Vec<Group>> {
+    let files = local_paths(&c.local_paths)?;
+    if files.is_empty() {
+        bail!("請加入本機 GeoTIFF 檔案或資料夾");
+    }
+    let dop = regex::Regex::new(r"^DOP1000-(\d{4})([PG])?$").unwrap();
+    let suffix = regex::Regex::new(r"(?i)[-_ ]*(sheet|tile|part|圖幅)?[-_ ]*\d+$").unwrap();
+    let mut groups: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+    for f in &files {
+        let stem = f.file_stem().unwrap().to_string_lossy().to_string();
+        let key = match c.local_layout.as_str() {
+            "separate" => stem.clone(),
+            "merged" | "legacy" => c.layer_name.clone(),
+            "auto" => {
+                let anc = f
+                    .ancestors()
+                    .filter_map(|a| a.file_name())
+                    .map(|n| n.to_string_lossy().to_string())
+                    .find(|n| dop.is_match(n));
+                match anc {
+                    Some(a) => {
+                        let m = dop.captures(&a).unwrap();
+                        let v = m
+                            .get(2)
+                            .map(|x| x.as_str().to_string())
+                            .or_else(|| {
+                                (c.dop_unknown_variant != "separate")
+                                    .then(|| c.dop_unknown_variant.clone())
+                            })
+                            .unwrap_or_default();
+                        format!("DOP1000-{}{v}", &m[1])
+                    }
+                    None => {
+                        let base = suffix.replace(&stem, "").to_string();
+                        let parent = f
+                            .parent()
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_default();
+                        format!(
+                            "{parent}\u{1}{}",
+                            if base.is_empty() { stem.clone() } else { base }
+                        )
+                    }
+                }
+            }
+            _ => bail!("本機圖層選項不合法"),
+        };
+        groups.entry(key).or_default().push(f.clone());
+    }
+    let mut out = vec![];
+    for (k, paths) in groups {
+        let label = k.rsplit('\u{1}').next().unwrap_or(&k).to_string();
+        let label = if c.local_naming == "custom" {
+            c.custom(&label)?
+        } else {
+            mbtiles::validate_output_name(&sanitize_name(&label))?
+        };
+        let key = digest(
+            &paths
+                .iter()
+                .map(|p| {
+                    let m = std::fs::metadata(p).ok();
+                    (
+                        p.display().to_string(),
+                        m.as_ref().map(|m| m.len()),
+                        m.and_then(|m| m.modified().ok()).map(|t| format!("{t:?}")),
+                    )
+                })
+                .collect::<Vec<_>>(),
+        )[..20]
+            .to_string();
+        let out_dir = c.work_dir().join("Local/V2").join(&label);
+        let mut g = Group::new(label.clone(), key, out_dir.clone(), out_dir);
+        for p in paths {
+            let t = GeoTiff::open(&p, c.hk80).with_context(|| p.display().to_string())?;
+            if let Some(u) = t.metadata.get("HKGEOTILES_URBANTOWN_ID") {
+                g.extra_meta
+                    .push(("hk_geotiles_urbantown".into(), u.clone()));
+            }
+            let ring = t
+                .hk80_bounds()
+                .ok()
+                .map(Footprint::rect)
+                .and_then(|f| f.to_lonlat_ring().ok());
+            g.entries.push(Entry {
+                item: Item {
+                    id: p.display().to_string(),
+                    sheet: p.file_stem().unwrap().to_string_lossy().into(),
+                    url: String::new(),
+                    cache: None,
+                },
+                footprint: None,
+                ring,
+                year: String::new(),
+                date: String::new(),
+                catalog: "local".into(),
+                local: Some(p),
+            });
+        }
+        out.push(g);
+    }
+    Ok(out)
+}
+
+fn sanitize_name(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            if "/\\:*?\"<>|".contains(c) || c.is_control() {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+// ----------------------------------------------------------------------------------------------
+// Cutlines
+// ----------------------------------------------------------------------------------------------
+
+/// Parse master cutlines (GeoJSON, EPSG:2326) keyed by sheet [+catalog/year].
+pub fn load_cutlines(
+    path: &str,
+) -> Result<Vec<(String, Option<String>, Option<String>, Footprint)>> {
+    if path.trim().is_empty() {
+        return Ok(vec![]);
+    }
+    let p = expand(path.trim());
+    if std::fs::metadata(&p)?.len() > 8 * 1024 * 1024 {
+        bail!("切割線 GeoJSON 超過 8MB");
+    }
+    let d: Value = serde_json::from_slice(&std::fs::read(&p)?)?;
+    let mut out = vec![];
+    for f in d["features"]
+        .as_array()
+        .ok_or_else(|| anyhow!("切割線須為 FeatureCollection"))?
+    {
+        let props = &f["properties"];
+        let sheet = props["sheet"]
+            .as_str()
+            .ok_or_else(|| anyhow!("切割線缺少 properties.sheet"))?
+            .to_uppercase();
+        let polys: Vec<Value> = match f["geometry"]["type"].as_str() {
+            Some("Polygon") => vec![f["geometry"]["coordinates"].clone()],
+            Some("MultiPolygon") => f["geometry"]["coordinates"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default(),
+            _ => bail!("切割線只支援 Polygon／MultiPolygon"),
+        };
+        let mut fp: Option<Footprint> = None;
+        for poly in polys {
+            let ring: Vec<[f64; 2]> = serde_json::from_value(poly[0].clone())?;
+            if ring.iter().any(|p| {
+                !(700000.0..=1000000.0).contains(&p[0]) || !(700000.0..=1000000.0).contains(&p[1])
+            }) {
+                bail!("切割線坐標須為 HK80（EPSG:2326）米");
+            }
+            let one = Footprint::from_hk80_ring(ring.clone())?;
+            fp = Some(match fp {
+                None => Footprint {
+                    bounds: one.bounds,
+                    polygons: vec![ring],
+                },
+                Some(mut a) => {
+                    a.bounds = geo::union(Some(a.bounds), &one.bounds);
+                    a.polygons.push(ring);
+                    a
+                }
+            });
+        }
+        if let Some(fp) = fp {
+            out.push((
+                sheet,
+                props["catalog"].as_str().map(String::from),
+                props["year"]
+                    .as_str()
+                    .map(String::from)
+                    .or_else(|| props["year"].as_i64().map(|y| y.to_string())),
+                fp,
+            ));
+        }
+    }
+    Ok(out)
+}
+
+// ----------------------------------------------------------------------------------------------
+// Preview / estimate
+// ----------------------------------------------------------------------------------------------
+
+pub fn quality_dir(c: &Config, base: &Path) -> (PathBuf, String) {
+    let mut p = base.to_path_buf();
+    let mut suffix = String::new();
+    let sharp = if c.sharpen() { "light" } else { "none" };
+    if !(c.resampling == Resampling::Legacy && !c.sharpen()) {
+        p = p
+            .join("Quality")
+            .join(format!("q1-{}-{sharp}", c.resampling.as_str()));
+    }
+    if c.tile_format == TileFormat::Webp {
+        p = p.join("Formats/webp");
+        suffix.push_str("-webp");
+    }
+    (p, suffix)
+}
+
+fn batch_dir(c: &Config, base: &Path, a: u8, b: u8) -> PathBuf {
+    if c.zoom_batch_mode == "single" {
+        base.to_path_buf()
+    } else {
+        base.join("ZoomRangesV38").join(format!("Render-Z{a}-Z{b}"))
+    }
+}
+
+pub fn preview(c: &Config) -> Result<Value> {
+    let groups = plans(c, None)?;
+    let batches = zoom_batches(c)?;
+    let rendering = c.rendering();
+    let mut feats = vec![];
+    let mut gj = vec![];
+    let mut total_tiles = 0u64;
+    let mut estimable = true;
+    for g in &groups {
+        let mut ext: Option<Bounds> = None;
+        for e in &g.entries {
+            if let Some(r) = &e.ring {
+                let b = geo::bounds_to_merc(geo::Crs::Wgs84, &ring_bounds(r))?;
+                ext = Some(geo::union(ext, &b));
+                feats.push(json!({"type": "Feature", "properties": {"sheet": e.item.sheet, "group": g.name, "year": e.year, "date": e.date}, "geometry": {"type": "Polygon", "coordinates": [r]}}));
+            }
+        }
+        let tiles = ext.map(|b| geo::count_tiles(c.zmin, c.zmax, &b));
+        match tiles {
+            Some(t) => total_tiles += t,
+            None => estimable = false,
+        }
+        let (_, suffix) = quality_dir(c, &g.out);
+        gj.push(json!({
+            "layer": g.name, "count": g.entries.len(), "superseded": g.superseded, "note": g.note, "clip": g.clip,
+            "tiles": tiles,
+            "mbtiles": if rendering && c.mbtiles { batches.iter().map(|(a, b)| mbtiles::file_name(&format!("{}{suffix}", g.name), *a, *b)).collect::<Vec<_>>() } else { vec![] },
+            "sheets": g.entries.iter().map(|e| json!({"sheet": e.item.sheet, "date": e.date, "year": e.year, "url": e.item.url})).collect::<Vec<_>>(),
+        }));
+    }
+    let sig = digest(&groups.iter().map(|g| (&g.name, &g.key)).collect::<Vec<_>>());
+    Ok(json!({
+        "count": groups.iter().map(|g| g.entries.len()).sum::<usize>(),
+        "groupCount": groups.len(), "groups": gj, "signature": sig,
+        "zoomBatches": batches.iter().map(|(a, b)| json!({"zmin": a, "zmax": b})).collect::<Vec<_>>(),
+        "downloadOnly": !rendering,
+        "sizeEstimate": if estimable && rendering { json!({"tiles": total_tiles, "bytes": (total_tiles as f64 * c.estimate_tile_kib * 1024.0) as u64, "upperBound": true}) } else { Value::Null },
+        "footprints": {"type": "FeatureCollection", "features": feats},
+    }))
+}
+
+fn ring_bounds(r: &[[f64; 2]]) -> Bounds {
+    let mut b: Option<Bounds> = None;
+    for p in r {
+        b = Some(geo::union(b, &[p[0], p[1], p[0], p[1]]));
+    }
+    b.unwrap_or([0.0; 4])
+}
+
+// ----------------------------------------------------------------------------------------------
+// Execution
+// ----------------------------------------------------------------------------------------------
+
+/// Exclusive lock on the work folder for the duration of a job.
+pub struct WorkLock(#[allow(dead_code)] std::fs::File);
+impl WorkLock {
+    pub fn acquire(work: &Path) -> Result<WorkLock> {
+        std::fs::create_dir_all(work)
+            .with_context(|| format!("無法建立工作資料夾 {}", work.display()))?;
+        let f = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(work.join(".hkgeotiles.lock"))?;
+        fs4::fs_std::FileExt::try_lock_exclusive(&f)
+            .map_err(|_| anyhow!("另一個工作正在使用此工作資料夾"))?;
+        Ok(WorkLock(f))
+    }
+}
+
+fn sources_for(
+    c: &Config,
+    g: &Group,
+    files: &[(Entry, Vec<PathBuf>)],
+    cutlines: &[(String, Option<String>, Option<String>, Footprint)],
+) -> Result<Vec<Source>> {
+    let mut out = vec![];
+    let mut files: Vec<&(Entry, Vec<PathBuf>)> = files.iter().collect();
+    if g.clip && !g.note.starts_with("混合") {
+        // Neatline priority: sheet identifier ascending owns overlaps (no blending).
+        files.sort_by(|a, b| a.0.item.sheet.cmp(&b.0.item.sheet));
+    }
+    for (e, paths) in files {
+        for p in paths {
+            let t = Arc::new(GeoTiff::open(p, c.hk80).with_context(|| p.display().to_string())?);
+            let mut s = Source::new(t);
+            s.label = e.item.sheet.clone();
+            if g.clip {
+                s.footprint = e.footprint.clone();
+                s.border_px = g.border_px;
+            }
+            if let Some((_, _, _, fp)) = cutlines.iter().find(|(sh, cat, yr, _)| {
+                sh == &e.item.sheet.to_uppercase()
+                    && cat.as_ref().is_none_or(|x| x == &e.catalog)
+                    && yr.as_ref().is_none_or(|x| x == &e.year)
+            }) {
+                s.cutline = Some(fp.clone());
+            }
+            out.push(s);
+        }
+    }
+    Ok(out)
+}
+
+/// Read-only inputs for the quality test: first planned group, local files or existing cache only.
+pub fn quality_sources(c: &Config) -> Result<(Vec<Source>, String)> {
+    let groups = plans(c, None)?;
+    let g = groups.first().ok_or_else(|| anyhow!("沒有可測試的圖幅"))?;
+    let cutlines = load_cutlines(&c.master_cutlines)?;
+    let mut files = vec![];
+    for e in &g.entries {
+        if let Some(p) = &e.local {
+            files.push((e.clone(), vec![p.clone()]));
+            continue;
+        }
+        let dir = g.cache.join("geotiff").join(&e.item.sheet);
+        if let Ok(paths) = local_paths(&[dir.display().to_string()]) {
+            if !paths.is_empty() {
+                files.push((e.clone(), paths));
+            }
+        }
+    }
+    if files.is_empty() {
+        bail!("尚無已下載 GeoTIFF；請先下載原圖，或改用本機 GeoTIFF 模式。");
+    }
+    if g.per_file {
+        files.truncate(1);
+        files[0].1.truncate(1);
+    }
+    let label = format!(
+        "{}（首個圖層；{} 個已快取圖檔）",
+        g.name,
+        files.iter().map(|f| f.1.len()).sum::<usize>()
+    );
+    Ok((sources_for(c, g, &files, &cutlines)?, label))
+}
+
+fn render_group(
+    c: &Config,
+    g: &Group,
+    name: &str,
+    out_base: &Path,
+    sources: &[Source],
+    ctx: &Ctx,
+) -> Result<Vec<String>> {
+    let (qdir, suffix) = quality_dir(c, out_base);
+    let mut done = vec![];
+    let opts = c.render_opts();
+    for (a, b) in zoom_batches(c)? {
+        ctx.check()?;
+        let dir = batch_dir(c, &qdir, a, b);
+        ctx.log(&format!("{name}：渲染 Z{a}–Z{b} → {}", dir.display()));
+        let r = render::build_xyz(sources, &dir.join("xyz"), &opts, a, b, ctx)?;
+        ctx.log(&format!(
+            "{name}：Z{}–Z{} 共 {} 個圖磚",
+            r.zmin, r.zmax, r.tiles
+        ));
+        if c.mbtiles {
+            let mut meta = g.extra_meta.clone();
+            meta.push((
+                "hk_geotiles_sources".into(),
+                serde_json::to_string(
+                    &g.entries.iter().map(|e| &e.item.sheet).collect::<Vec<_>>(),
+                )?,
+            ));
+            let info = mbtiles::pack(&r.xyz, &dir, &format!("{name}{suffix}"), &meta, ctx)?;
+            ctx.log(&format!("{}：{} 個圖磚", info.name, info.tiles));
+            done.push(info.path.display().to_string());
+        } else {
+            done.push(r.xyz.display().to_string());
+        }
+    }
+    Ok(done)
+}
+
+pub fn run(c: &Config, ctx: &Ctx) -> Result<String> {
+    let work = c.work_dir();
+    let _lock = WorkLock::acquire(&work)?;
+    let groups = plans(c, Some(ctx))?;
+    let cutlines = load_cutlines(&c.master_cutlines)?;
+    let mut outputs = vec![];
+    let mut warnings = vec![];
+    for g in &groups {
+        ctx.check()?;
+        ctx.log(&format!(
+            "{}：{} 筆{}",
+            g.name,
+            g.entries.len(),
+            if g.note.is_empty() {
+                String::new()
+            } else {
+                format!("（{}）", g.note)
+            }
+        ));
+        let (files, out_base): (Vec<(Entry, Vec<PathBuf>)>, PathBuf) =
+            if g.entries.iter().all(|e| e.local.is_some()) {
+                (
+                    g.entries
+                        .iter()
+                        .map(|e| (e.clone(), vec![e.local.clone().unwrap()]))
+                        .collect(),
+                    g.out.clone(),
+                )
+            } else {
+                let items: Vec<Item> = g.entries.iter().map(|e| e.item.clone()).collect();
+                let (ok, skipped) = net::download_many(&items, &g.cache, c.dl_workers, ctx)?;
+                let avail: Vec<Item> = ok.iter().map(|(i, _)| i.clone()).collect();
+                let out_base = net::save_report(
+                    &g.cache.join("Reports").join(&g.key),
+                    &g.name,
+                    &items,
+                    &avail,
+                    &skipped,
+                    &g.out,
+                    ctx,
+                )?;
+                if !skipped.is_empty() {
+                    warnings.push(format!("{} 略過 {} 幅", g.name, skipped.len()));
+                }
+                let by_id: HashMap<&str, &Entry> =
+                    g.entries.iter().map(|e| (e.item.id.as_str(), e)).collect();
+                (
+                    ok.into_iter()
+                        .map(|(i, p)| ((*by_id[i.id.as_str()]).clone(), p))
+                        .collect(),
+                    out_base,
+                )
+            };
+        if files.is_empty() {
+            ctx.log(&format!("{}：沒有成功下載的圖幅，不生成圖磚。", g.name));
+            continue;
+        }
+        if !c.rendering() {
+            outputs.push(format!("{}（只下載）", g.cache.display()));
+            continue;
+        }
+        if g.per_file {
+            for (e, paths) in &files {
+                for p in paths {
+                    let stem = p.file_stem().unwrap().to_string_lossy().to_string();
+                    let name = if g.name.starts_with("UrbanTown-") {
+                        format!("{}-{}", g.name, sanitize(&stem))
+                    } else {
+                        sanitize_name(&stem)
+                    };
+                    let srcs = sources_for(c, g, &[(e.clone(), vec![p.clone()])], &cutlines)?;
+                    outputs.extend(render_group(
+                        c,
+                        g,
+                        &name,
+                        &out_base.join(layer_id(&stem)),
+                        &srcs,
+                        ctx,
+                    )?);
+                }
+            }
+        } else {
+            let srcs = sources_for(c, g, &files, &cutlines)?;
+            outputs.extend(render_group(c, g, &g.name, &out_base, &srcs, ctx)?);
+        }
+    }
+    let mut msg = if outputs.is_empty() {
+        "沒有可處理的圖幅，未產生輸出".to_string()
+    } else {
+        format!("完成：\n{}", outputs.join("\n"))
+    };
+    if !warnings.is_empty() {
+        msg.push_str(&format!("\n警告：不完整覆蓋；{}", warnings.join("；")));
+    }
+    Ok(msg)
+}
+
+/// Re-pack existing XYZ outputs of the current selection without downloading or rendering.
+pub fn pack_existing(c: &Config, ctx: &Ctx) -> Result<String> {
+    let work = c.work_dir();
+    let _lock = WorkLock::acquire(&work)?;
+    let mut done = vec![];
+    for g in plans(c, Some(ctx))? {
+        let (q, suffix) = quality_dir(c, &g.out);
+        let mut candidates = vec![q.clone()];
+        if let Ok(rd) = std::fs::read_dir(&g.out) {
+            for e in rd.flatten() {
+                if e.file_name().to_string_lossy().starts_with("Partial-") {
+                    candidates.push(quality_dir(c, &e.path()).0);
+                }
+            }
+        }
+        for base in candidates {
+            for (a, b) in zoom_batches(c)? {
+                let dir = batch_dir(c, &base, a, b);
+                if dir.join("xyz/metadata.json").is_file() {
+                    let info = mbtiles::pack(
+                        &dir.join("xyz"),
+                        &dir,
+                        &format!("{}{suffix}", g.name),
+                        &g.extra_meta,
+                        ctx,
+                    )?;
+                    done.push(info.path.display().to_string());
+                }
+            }
+        }
+    }
+    if done.is_empty() {
+        bail!("未找到相同選取／品質／格式的完整 XYZ；請先轉磚");
+    }
+    Ok(format!("MBTiles 完成：\n{}", done.join("\n")))
+}
+
+/// Refresh a survey (or orthophoto) index from the official CSDI service into the work folder.
+pub fn refresh_index(c: &Config, ctx: &Ctx) -> Result<String> {
+    let work = c.work_dir();
+    let (dataset, out, fields, sr): (&str, PathBuf, &str, u32) = if c.source == "ortho37" {
+        let p = c
+            .ortho_products
+            .first()
+            .ok_or_else(|| anyhow!("請選擇產品"))?;
+        let ds = ORTHO
+            .iter()
+            .find(|o| o.0 == p)
+            .ok_or_else(|| anyhow!("未知產品"))?
+            .1;
+        (
+            ds,
+            work.join("OrthophotosV37/Indexes")
+                .join(format!("{p}.json")),
+            "OBJECTID,SHEETNO,DOWNLOAD_LINK,YEAR_OF_RELEASE,DATE_OF_PHOTOGRAPH",
+            2326,
+        )
+    } else {
+        let s = spec(if c.source == "old600" {
+            "old600"
+        } else {
+            &c.survey_catalog
+        })?;
+        if s.key == "t600-supplied" {
+            bail!("使用者提供的 T600 索引不能從官方服務更新");
+        }
+        (
+            s.dataset,
+            work.join("SurveyIndex")
+                .join(format!("{}.json.gz", s.storage)),
+            "OBJECTID,SHEETNO,EDITION_DATE,EDITION,GeoTiff",
+            4326,
+        )
+    };
+    let url = format!(
+        "https://portal.csdi.gov.hk/server/rest/services/common/{dataset}/FeatureServer/0/query"
+    );
+    ctx.log(&format!("更新官方索引：{dataset}"));
+    let ids = net::get_json(
+        &url,
+        &[
+            ("f", "json".into()),
+            ("where", "1=1".into()),
+            ("returnIdsOnly", "true".into()),
+        ],
+    )?;
+    let mut ids: Vec<i64> = ids["objectIds"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_i64).collect())
+        .unwrap_or_default();
+    ids.sort();
+    let mut feats = vec![];
+    for chunk in ids.chunks(500) {
+        ctx.check()?;
+        let d = net::get_json(
+            &url,
+            &[
+                ("f", "json".into()),
+                (
+                    "where",
+                    format!(
+                        "OBJECTID >= {} AND OBJECTID <= {}",
+                        chunk[0],
+                        chunk[chunk.len() - 1]
+                    ),
+                ),
+                ("orderByFields", "OBJECTID".into()),
+                ("resultRecordCount", "500".into()),
+                ("outFields", fields.into()),
+                ("outSR", sr.to_string()),
+                ("returnGeometry", "true".into()),
+            ],
+        )?;
+        feats.extend(d["features"].as_array().cloned().unwrap_or_default());
+        ctx.progress(feats.len() as u64, ids.len() as u64);
+    }
+    if feats.len() != ids.len() {
+        bail!("官方索引不完整（{} / {}），請重試", feats.len(), ids.len());
+    }
+    std::fs::create_dir_all(out.parent().unwrap())?;
+    let now = chrono::Utc::now().to_rfc3339();
+    let doc = if c.source == "ortho37" {
+        json!({"product": c.ortho_products[0], "datasetId": dataset, "queryUrl": url, "features": feats, "spatialReference": {"wkid": 2326}, "fetchedAtUTC": now})
+    } else {
+        json!({"dataset": dataset, "retrievedAt": now, "features": feats})
+    };
+    let tmp = out.with_extension("partial");
+    let bytes = serde_json::to_vec(&doc)?;
+    if out.extension().is_some_and(|e| e == "gz") {
+        let mut enc = flate2::write::GzEncoder::new(
+            std::fs::File::create(&tmp)?,
+            flate2::Compression::default(),
+        );
+        std::io::Write::write_all(&mut enc, &bytes)?;
+        enc.finish()?;
+    } else {
+        std::fs::write(&tmp, &bytes)?;
+    }
+    std::fs::rename(&tmp, &out)?;
+    Ok(format!(
+        "索引已更新：{} 筆 → {}",
+        feats.len(),
+        out.display()
+    ))
+}
+
+// ----------------------------------------------------------------------------------------------
+// Catalogue / index views for the UI
+// ----------------------------------------------------------------------------------------------
+
+pub fn catalogs_summary(work: &Path) -> Result<Value> {
+    let mut survey = vec![];
+    for s in &CATALOGS {
+        let cat = catalog(s.key, Some(work))?;
+        let mut years: BTreeMap<&str, (usize, BTreeSet<&str>)> = BTreeMap::new();
+        for r in &cat.rows {
+            let e = years.entry(r.year.as_str()).or_default();
+            e.0 += 1;
+            e.1.insert(r.sheet.as_str());
+        }
+        survey.push(json!({
+            "key": s.key, "title": s.title, "layer": s.layer, "retrievedAt": cat.retrieved,
+            "rawCount": cat.rows.len() + cat.invalid.len(), "excluded": cat.invalid,
+            "years": years.iter().map(|(y, (n, sh))| json!({"year": y, "editions": n, "count": sh.len()})).collect::<Vec<_>>(),
+        }));
+    }
+    Ok(json!({
+        "dop": DOP_DATASETS.iter().map(|(y, d)| json!({"year": y, "dataset": d})).collect::<Vec<_>>(),
+        "ortho": ORTHO.iter().map(|(p, d, r)| json!({"product": p, "dataset": d, "resolution": r})).collect::<Vec<_>>(),
+        "ib": IB.iter().map(|(k, p)| json!({"key": k, "product": p})).collect::<Vec<_>>(),
+        "survey": survey,
+        "historical": historical_catalog()?,
+    }))
+}
+
+/// All index sheets of a source as GeoJSON (for the selection map).
+pub fn index_geojson(c: &Config) -> Result<Value> {
+    let rows: Vec<IndexRow> = match c.source.as_str() {
+        "ortho37" => {
+            let mut v = vec![];
+            for p in &c.ortho_products {
+                v.extend(ortho_rows(c, p)?);
+            }
+            v
+        }
+        s if s.starts_with("ib") => ib_rows(s)?,
+        "old600" => catalog("old600", Some(&c.work_dir()))?.rows.clone(),
+        "survey" => {
+            let keys: Vec<&str> = match c.survey_catalog.as_str() {
+                "combined-v31" => vec!["t600-supplied", "t1200"],
+                "hp1c-v34" => vec!["hp1c-60", "hp1c-80", "hp1c-2000"],
+                k => vec![k],
+            };
+            let mut v = vec![];
+            for k in keys {
+                v.extend(catalog(k, Some(&c.work_dir()))?.rows.iter().cloned());
+            }
+            v
+        }
+        _ => vec![],
+    };
+    // One feature per sheet geometry; years aggregated.
+    let mut agg: BTreeMap<String, (Vec<[f64; 2]>, BTreeSet<String>)> = BTreeMap::new();
+    for r in rows {
+        let e = agg
+            .entry(r.sheet.clone())
+            .or_insert_with(|| (r.ring_ll.clone(), BTreeSet::new()));
+        if !r.year.is_empty() {
+            e.1.insert(r.year.clone());
+        }
+    }
+    let round = |r: &Vec<[f64; 2]>| {
+        r.iter()
+            .map(|p| [(p[0] * 1e6).round() / 1e6, (p[1] * 1e6).round() / 1e6])
+            .collect::<Vec<_>>()
+    };
+    Ok(
+        json!({"type": "FeatureCollection", "features": agg.iter().map(|(s, (r, y))| json!({
+        "type": "Feature", "properties": {"sheet": s, "years": y.iter().cloned().collect::<Vec<_>>().join(",")},
+        "geometry": {"type": "Polygon", "coordinates": [round(r)]}})).collect::<Vec<_>>()}),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zoom_batch_plans() {
+        let mut c = Config {
+            zmin: 10,
+            zmax: 20,
+            zoom_batch_mode: "custom".into(),
+            zoom_batch_ranges: "10-18, 19, z20".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            zoom_batches(&c).unwrap(),
+            vec![(10, 18), (19, 19), (20, 20)]
+        );
+        c.zoom_batch_ranges = "10-17, 19, 20".into();
+        assert!(zoom_batches(&c).is_err());
+        c.zoom_batch_mode = "per-level".into();
+        assert_eq!(zoom_batches(&c).unwrap().len(), 11);
+    }
+
+    #[test]
+    fn bundled_catalogs_parse() {
+        let c = catalog("old600", None).unwrap();
+        assert!(c.rows.len() > 100);
+        let years: BTreeSet<_> = c.rows.iter().map(|r| r.year.as_str()).collect();
+        assert!(years.contains("1922") && years.contains("1935"));
+        let t = catalog("t1200", None).unwrap();
+        assert!(t.rows.len() > 1000);
+        assert_eq!(historical_catalog().unwrap().len(), 33);
+        assert!(ib_rows("ib20000").unwrap().len() > 5);
+    }
+
+    #[test]
+    fn survey_plan_picks_latest_edition_and_clips() {
+        let c = Config {
+            source: "old600".into(),
+            old600_years: vec!["1922".into()],
+            old600_limit: 3,
+            work: "/nonexistent-hkgt".into(),
+            ..Default::default()
+        };
+        let gs = plans(&c, None).unwrap();
+        assert_eq!(gs.len(), 1);
+        assert_eq!(gs[0].name, "OLD600-1922");
+        assert_eq!(gs[0].entries.len(), 3);
+        assert!(gs[0].clip && gs[0].entries.iter().all(|e| e.footprint.is_some()));
+        let p = preview(&c).unwrap();
+        assert_eq!(p["groups"][0]["mbtiles"][0], "OLD600-1922-Z12-Z16.mbtiles");
+    }
+
+    #[test]
+    fn ortho_and_ib_plans() {
+        let c = Config {
+            source: "ortho37".into(),
+            ortho_products: vec!["TDOP".into()],
+            ortho_limit: 2,
+            work: "/nonexistent-hkgt".into(),
+            ..Default::default()
+        };
+        let g = plans(&c, None).unwrap();
+        assert_eq!(g.iter().map(|g| g.entries.len()).sum::<usize>(), 2);
+        let c = Config {
+            source: "ib20000".into(),
+            ib_limit: 1,
+            ..Default::default()
+        };
+        let g = plans(&c, None).unwrap();
+        assert_eq!(g[0].name, "iB20000");
+        let fp = g[0].entries[0].footprint.as_ref().unwrap();
+        assert!(fp.polygons.is_empty() && fp.bounds[0] > 790000.0);
+    }
+
+    #[test]
+    fn hk_dates_respect_historic_dst() {
+        // 1966-01-01 00:00 HKT
+        assert_eq!(hk_date(-126259200000.0), "19660101");
+        // 1973-07-01 00:00 HKT during summer time (UTC+9) must not fall back to 30 June.
+        assert_eq!(hk_date(110300400000.0), "19730701");
+    }
+}

@@ -1,0 +1,47 @@
+{
+  "type": "FeatureCollection",
+  "name": "ILLUSTRATION ONLY - not a verified cutline",
+  "crs": {
+    "type": "name",
+    "properties": {
+      "name": "EPSG:2326"
+    }
+  },
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "sheet": "REPLACE-WITH-SHEET-ID",
+        "catalog": "old600",
+        "year": "1922"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              830000,
+              815000
+            ],
+            [
+              830100,
+              815000
+            ],
+            [
+              830100,
+              815100
+            ],
+            [
+              830000,
+              815100
+            ],
+            [
+              830000,
+              815000
+            ]
+          ]
+        ]
+      }
+    }
+  ]
+}
