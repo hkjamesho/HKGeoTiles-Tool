@@ -28,6 +28,12 @@ Download the installer for your platform from the V5.1.0 GitHub release:
 Each application starts the local web interface. Command-line options are also
 available by running the executable with `--help`.
 
+V5.1.1 updates the macOS app launcher to explicitly open
+`http://127.0.0.1:8765/`. It writes startup output to
+`~/Library/Logs/HKGeotiles Tool/launch.log` and displays an error dialog if the
+server cannot start. There is no separate desktop window; the interface opens
+in your browser.
+
 Local GeoTIFF mode accepts up to **5,000 files** for discovery, map previews,
 quality tests, and processing. Files are inspected sequentially without keeping
 all TIFF handles open. Merged rendering processes one GeoTIFF at a time while

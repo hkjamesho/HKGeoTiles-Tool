@@ -34,13 +34,15 @@ jobs:
           app="dist/HKGeotiles Tool.app"
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
           cp target/release/hkgeotiles "$app/Contents/MacOS/hkgeotiles"
+          cp packaging/macos/launcher.sh "$app/Contents/MacOS/launcher.sh"
           cp packaging/macos/Info.plist "$app/Contents/Info.plist"
           cp README.md "$app/Contents/Resources/README.md"
           plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
           plutil -replace CFBundleVersion -string "$version" "$app/Contents/Info.plist"
-          chmod +x "$app/Contents/MacOS/hkgeotiles"
+          chmod +x "$app/Contents/MacOS/hkgeotiles" "$app/Contents/MacOS/launcher.sh"
+          xattr -cr "$app"
           codesign --force --deep --sign - "$app"
-          codesign --verify --verbose "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
           "$app/Contents/MacOS/hkgeotiles" --version
           ditto -c -k --keepParent "$app" "dist/HKGeotiles-Tool-v${version}-macos-${{ matrix.arch }}.zip"
       - uses: actions/upload-artifact@v4
