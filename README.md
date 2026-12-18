@@ -98,8 +98,10 @@ Float32 elevation TIFFs, including the 2010 CEDD DTM files.
 
 **Hillshade** produces ordinary raster XYZ/MBTiles. **Terrain-RGB** produces lossless
 PNG tiles using Mapbox encoding (`height = -10000 + (R×65536 + G×256 + B) / 10`) for
-`raster-dem` clients such as MapLibre. Open a Terrain-RGB MBTiles output and enable
-**3D** in the overlay controls to preview it with adjustable vertical exaggeration.
+`raster-dem` clients such as MapLibre. V5.1.4 displays Terrain-RGB output as a
+normal 2D raster layer by default, with the same opacity control as other map
+layers. V5.1.5 adds **2D / Split / 3D** viewing: a synchronized side-by-side 2D
+map and 3D terrain view, with independent pitch, rotation, and height controls.
 JPEG and lossy elevation transcoding are intentionally rejected. Z16–Z19 is a useful
 starting range; large areas and high zooms can require substantial download and render
 time.

@@ -7,8 +7,8 @@ const STORE = 'hkgeotiles.config.v5';
 
 const S = {
   token: '', defaults: {}, cfg: {}, lang: localStorage.getItem('hkgeotiles.lang') || 'zh',
-  catalogs: null, map: null, mode: null, overlay: null, lastSeq: -1, lastState: '', crop: null, indexReq: 0,
-  rotating3d: false, rotationFrame: 0, rotationTime: 0,
+  catalogs: null, map: null, map3d: null, mode: null, overlay: null, lastSeq: -1, lastState: '', crop: null, indexReq: 0,
+  rotating3d: false, rotationFrame: 0, rotationTime: 0, viewMode: '2d', syncingMap: false, map3dReady: false,
   overlayRefreshPending: false,
 };
 
@@ -543,6 +543,71 @@ function outputItem(o) {
   d.onclick = () => { showOverlay(o); $$('#outputs .item').forEach(x => x.classList.remove('active')); d.classList.add('active'); };
   return d;
 }
+function syncMapCamera(from, to, pitch = false) {
+  if (!from || !to || S.syncingMap) return;
+  S.syncingMap = true;
+  to.jumpTo({ center: from.getCenter(), zoom: from.getZoom(), bearing: from.getBearing(), pitch: pitch ? from.getPitch() : 0 });
+  S.syncingMap = false;
+}
+
+function ensureMap3d() {
+  if (S.map3dReady) return S.map3dReady;
+  if (!S.overlay || S.overlay.metadata.hk_geotiles_elevation !== 'terrain-rgb') return false;
+  const main = S.map;
+  const m = S.map3d = new maplibregl.Map({
+    container: 'map3d', style: { version: 8, sources: {}, layers: [] },
+    center: main.getCenter(), zoom: main.getZoom(), bearing: main.getBearing(), pitch: 60,
+    maxZoom: 22, minZoom: 0, attributionControl: { compact: true },
+  });
+  m.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
+  m.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
+  m.on('move', () => { if (S.map3dReady && S.viewMode === 'split') syncMapCamera(S.map3d, S.map); });
+  m.on('dragstart', () => setTerrainRotation(false));
+  m.on('rotatestart', () => setTerrainRotation(false));
+  m.on('load', () => {
+    const o = S.overlay;
+    if (!o) return;
+    const md = o.metadata;
+    const b = (md.bounds || '').split(',').map(Number);
+    const bounds = b.length === 4 && b.every(Number.isFinite) && b[0] <= b[2] && b[1] <= b[3] ? b : undefined;
+    const minzoom = Number(md.minzoom) || 0;
+    const maxzoom = Number(md.maxzoom) || 22;
+    const opts = { tiles: [location.origin + o.tiles], tileSize: 256, minzoom, maxzoom, bounds, attribution: md.attribution };
+    m.addSource('overlay-dem', { ...opts, type: 'raster-dem', encoding: 'mapbox' });
+    m.addSource('overlay-image', { ...opts, type: 'raster' });
+    m.addLayer({ id: 'terrain-shade', type: 'hillshade', source: 'overlay-dem', paint: { 'hillshade-exaggeration': 0.45 } });
+    m.setTerrain({ source: 'overlay-dem', exaggeration: +$('#terrain-exaggeration').value });
+    m.setPaintProperty('terrain-shade', 'hillshade-exaggeration', 0.45);
+    S.map3dReady = true;
+    syncMapCamera(main, m, false);
+    if (S.rotating3d) setTerrainRotation(true);
+  });
+  m.on('error', e => console.warn('3D map:', e.error?.message || e));
+  return true;
+}
+
+function setViewMode(mode, fit = false) {
+  if (!S.overlay || S.overlay.metadata.hk_geotiles_elevation !== 'terrain-rgb') mode = '2d';
+  if (!['2d', 'split', '3d'].includes(mode)) mode = '2d';
+  if (mode !== '2d' && !ensureMap3d()) return;
+  const previous = S.viewMode;
+  S.viewMode = mode;
+  $('#map-views').dataset.mode = mode;
+  $('#map3d').hidden = mode === '2d';
+  $('#terrain-3d').checked = mode !== '2d';
+  $('#terrain-scale').hidden = mode === '2d';
+  $('#terrain-view').hidden = mode === '2d';
+  $$('[data-view-mode]').forEach(b => b.classList.toggle('on', b.dataset.viewMode === mode));
+  if (mode === '2d') setTerrainRotation(false);
+  S.map?.setTerrain(null);
+  if (mode !== '2d') {
+    if (previous === '2d') S.map.easeTo({ pitch: 0, duration: 0 });
+    if (S.map3dReady) syncMapCamera(S.map, S.map3d);
+  }
+  requestAnimationFrame(() => { S.map?.resize(); S.map3d?.resize(); });
+  if (fit && S.map3dReady) syncMapCamera(S.map, S.map3d);
+}
+
 function showOverlay(o, fit = true) {
   const m = S.map;
   if (!m) return;
@@ -564,6 +629,7 @@ function showOverlay(o, fit = true) {
     exaggeration: +$('#terrain-exaggeration').value,
     rotating: S.rotating3d,
   } : null;
+  const previousMode = restore?.terrain3d ? S.viewMode : '2d';
   removeOverlay(!!restore);
   const md = o.metadata, b = (md.bounds || '').split(',').map(Number);
   const validBounds = b.length === 4 && b.every(Number.isFinite) && b[0] <= b[2] && b[1] <= b[3];
@@ -572,36 +638,32 @@ function showOverlay(o, fit = true) {
   const maxzoom = Number.isFinite(parsedMax) ? Math.max(minzoom, parsedMax) : 22;
   const terrain = md.hk_geotiles_elevation === 'terrain-rgb';
   m.addSource('overlay', { type: 'raster', tiles: [location.origin + o.tiles], tileSize: 256, minzoom, maxzoom, bounds: validBounds ? b : undefined, attribution: md.attribution });
+  m.addLayer({ id: 'overlay', type: 'raster', source: 'overlay', paint: { 'raster-opacity': +$('#overlay-opacity').value, 'raster-resampling': 'linear' } }, 'index-fill');
   if (terrain) {
+    // Elevation bytes remain available for opt-in 3D, but the default map is a
+    // normal 2D raster layer just like imagery and historical maps.
     m.addSource('overlay-dem', { type: 'raster-dem', tiles: [location.origin + o.tiles], tileSize: 256, encoding: 'mapbox', minzoom, maxzoom, bounds: validBounds ? b : undefined, attribution: md.attribution });
-    m.addLayer({ id: 'overlay', type: 'hillshade', source: 'overlay-dem', paint: { 'hillshade-exaggeration': 0.45 } }, 'index-fill');
-  } else {
-    m.addLayer({ id: 'overlay', type: 'raster', source: 'overlay', paint: { 'raster-opacity': +$('#overlay-opacity').value, 'raster-resampling': 'linear' } }, 'index-fill');
   }
   S.overlay = o;
   $('#overlay-ctl').hidden = false;
-  $('#overlay-opacity').hidden = terrain;
-  const terrain3d = terrain && !!restore?.terrain3d;
-  $('#terrain-3d').checked = terrain3d;
+  $('#overlay-opacity').hidden = false;
+  const terrain3d = terrain && restore?.terrain3d !== false;
   $('#terrain-toggle').hidden = !terrain;
-  $('#terrain-scale').hidden = !terrain || !terrain3d;
-  $('#terrain-view').hidden = !terrain3d;
-  if (terrain3d) m.setTerrain({ source: 'overlay-dem', exaggeration: restore.exaggeration });
   $('#overlay-name').textContent = o.name;
   $('#xyz-url').textContent = location.origin + o.tiles;
   if (restore) {
     m.jumpTo(restore.camera);
-    if (restore.rotating) setTerrainRotation(true);
   } else if (fit && validBounds) {
     const camera = m.cameraForBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 40 });
     if (camera) m.jumpTo({ ...camera, zoom: Math.max(camera.zoom, minzoom) });
   }
+  setViewMode(previousMode, true);
+  if (restore?.rotating) setTerrainRotation(true);
 }
 function removeOverlay(preserveCamera = false) {
   const m = S.map;
   if (!m) return;
   setTerrainRotation(false);
-  if (m.getTerrain() && !preserveCamera) m.easeTo({ pitch: 0, duration: 300 });
   m.setTerrain(null);
   if (m.getLayer('overlay')) m.removeLayer('overlay');
   if (m.getSource('overlay-dem')) m.removeSource('overlay-dem');
@@ -613,6 +675,10 @@ function removeOverlay(preserveCamera = false) {
     $('#overlay-opacity').hidden = false;
   }
   $('#terrain-view').hidden = true;
+  $('#map-views').dataset.mode = '2d';
+  $('#map3d').hidden = true;
+  S.viewMode = '2d';
+  if (S.map3d) { S.map3d.remove(); S.map3d = null; S.map3dReady = false; }
 }
 
 function setTerrainRotation(on) {
@@ -625,10 +691,10 @@ function setTerrainRotation(on) {
   if (!S.rotating3d) return;
   const rotate = time => {
     if (!S.rotating3d) return;
-    if (S.rotationTime) {
+    if (S.rotationTime && S.map3dReady) {
       const dt = Math.min(time - S.rotationTime, 100);
-      // Rotate only the camera bearing; do not refit or alter zoom/centre/pitch.
-      S.map.jumpTo({ bearing: S.map.getBearing() + dt * 0.006 });
+      // Rotate only the terrain camera; do not refit or alter zoom/centre/pitch.
+      S.map3d.jumpTo({ bearing: S.map3d.getBearing() + dt * 0.006 });
     }
     S.rotationTime = time;
     S.rotationFrame = requestAnimationFrame(rotate);
@@ -797,25 +863,18 @@ async function boot() {
     scheduleOutputsScan();
   });
   $('#overlay-opacity').oninput = e => S.map.getLayer('overlay') && S.map.setPaintProperty('overlay', 'raster-opacity', +e.target.value);
-  $('#terrain-3d').onchange = e => {
-    const on = e.target.checked && S.overlay?.metadata.hk_geotiles_elevation === 'terrain-rgb';
-    if (!on) setTerrainRotation(false);
-    S.map.stop();
-    $('#terrain-scale').hidden = !on;
-    $('#terrain-view').hidden = !on;
-    S.map.setTerrain(on ? { source: 'overlay-dem', exaggeration: +$('#terrain-exaggeration').value } : null);
-    S.map.easeTo({ pitch: on ? 60 : 0, duration: 500 });
-  };
+  $$('[data-view-mode]').forEach(b => b.onclick = () => setViewMode(b.dataset.viewMode));
   $('#terrain-exaggeration').oninput = e => {
-    if ($('#terrain-3d').checked) S.map.setTerrain({ source: 'overlay-dem', exaggeration: +e.target.value });
+    if (S.map3dReady && S.viewMode !== '2d') S.map3d.setTerrain({ source: 'overlay-dem', exaggeration: +e.target.value });
   };
   $('#terrain-top').onclick = () => {
     setTerrainRotation(false);
-    S.map.stop();
+    S.map3d?.stop();
     // Top view only changes pitch: never reset zoom or centre.
-    S.map.jumpTo({ pitch: 0 });
+    S.map3d?.jumpTo({ pitch: 0 });
   };
   $('#terrain-rotate').onclick = () => setTerrainRotation(!S.rotating3d);
+  S.map?.on('move', () => { if (S.map3dReady && S.viewMode !== '2d') syncMapCamera(S.map, S.map3d); });
   S.map?.on('dragstart', () => setTerrainRotation(false));
   S.map?.on('rotatestart', () => setTerrainRotation(false));
   $('#overlay-off').onclick = () => { removeOverlay(); $$('#outputs .item').forEach(x => x.classList.remove('active')); };

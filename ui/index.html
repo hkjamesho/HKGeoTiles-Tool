@@ -310,13 +310,21 @@
 </aside>
 
 <section class="map-area">
-  <div id="map"></div>
+  <div class="map-views" id="map-views">
+    <div id="map" class="map-view"></div>
+    <div id="map3d" class="map-view" hidden></div>
+  </div>
   <div class="map-tools">
     <div class="legend" id="legend"></div>
     <div class="overlay-ctl" id="overlay-ctl" hidden>
       <span id="overlay-name"></span>
       <input type="range" min="0" max="1" step="0.05" value="1" id="overlay-opacity" aria-label="Opacity">
-      <label class="check" id="terrain-toggle" hidden><input type="checkbox" id="terrain-3d"><span data-t="三維|3D"></span></label>
+      <span id="terrain-toggle" class="view-modes" hidden role="group" aria-label="Map view mode">
+        <button type="button" class="ghost" data-view-mode="2d" data-t="二維|2D"></button>
+        <button type="button" class="ghost" data-view-mode="split" data-t="並排|Split"></button>
+        <button type="button" class="ghost" data-view-mode="3d" data-t="三維|3D"></button>
+      </span>
+      <input type="hidden" id="terrain-3d">
       <label id="terrain-scale" hidden><span data-t="高度|Height"></span><input type="range" min="0.2" max="3" step="0.1" value="1.2" id="terrain-exaggeration"></label>
       <span class="view-tools" id="terrain-view" hidden>
         <button class="ghost" id="terrain-top" type="button" data-t="頂視|Top" title="Top-down 3D view"></button>
