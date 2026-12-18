@@ -59,10 +59,7 @@ pub fn portal_tiles(product: &str) -> Result<HashMap<String, PortalTile>> {
             if id == 0 {
                 continue;
             }
-            if out
-                .insert(sheet.clone(), PortalTile { id, bytes })
-                .is_some()
-            {
+            if out.insert(sheet.clone(), PortalTile { id, bytes }).is_some() {
                 bail!("CEDD 索引圖幅重複：{sheet}");
             }
         }
@@ -194,8 +191,7 @@ impl PortalSession {
     }
 
     pub fn from_token(token: &str, role: &str) -> Result<PortalSession> {
-        if token.is_empty() || token.len() > 8192 || !matches!(role, "CON" | "GOV" | "EDU" | "OTH")
-        {
+        if token.is_empty() || token.len() > 8192 || !matches!(role, "CON" | "GOV" | "EDU" | "OTH") {
             bail!("請先在 LiDAR 設定中完成 CEDD CAPTCHA 授權。");
         }
         Ok(PortalSession {
@@ -452,29 +448,12 @@ mod tests {
     #[test]
     fn official_url_patterns_select_the_right_product() {
         for (url, expected) in [
-            (
-                "https://bulkdata.csdi.gov.hk/cedd/lidar/2020dtm/11NE14D.zip",
-                "DTM_2020",
-            ),
-            (
-                "https://bulkdata.csdi.gov.hk/cedd/lidar/2020dsm/11NE14D.zip",
-                "DSM_2020",
-            ),
-            (
-                "https://bulkdata.csdi.gov.hk/cedd/lidar/2010dtm/e801n807_DTM.zip",
-                "DTM_2010",
-            ),
-            (
-                "https://bulkdata.csdi.gov.hk/cedd/lidar/2010dsm/e801n807_DSM.zip",
-                "DSM_2010",
-            ),
+            ("https://bulkdata.csdi.gov.hk/cedd/lidar/2020dtm/11NE14D.zip", "DTM_2020"),
+            ("https://bulkdata.csdi.gov.hk/cedd/lidar/2020dsm/11NE14D.zip", "DSM_2020"),
+            ("https://bulkdata.csdi.gov.hk/cedd/lidar/2010dtm/e801n807_DTM.zip", "DTM_2010"),
+            ("https://bulkdata.csdi.gov.hk/cedd/lidar/2010dsm/e801n807_DSM.zip", "DSM_2010"),
         ] {
-            let item = net::Item {
-                id: expected.into(),
-                sheet: expected.into(),
-                url: url.into(),
-                cache: None,
-            };
+            let item = net::Item { id: expected.into(), sheet: expected.into(), url: url.into(), cache: None };
             assert_eq!(batch_product(&item).unwrap(), expected);
         }
     }

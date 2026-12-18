@@ -973,10 +973,7 @@ mod tests {
         let got = extract_lidar_batch(&raw, std::slice::from_ref(&item), dir.path()).unwrap();
         assert_eq!(got["10-NE-11A"].len(), 1);
         assert!(!dir.path().join("unrelated").exists());
-        let missing = Item {
-            sheet: "10-NE-11B".into(),
-            ..item
-        };
+        let missing = Item { sheet: "10-NE-11B".into(), ..item };
         assert!(extract_lidar_batch(&raw, &[missing], dir.path()).is_err());
     }
 }
