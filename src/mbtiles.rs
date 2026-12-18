@@ -45,6 +45,17 @@ pub fn file_name(name: &str, zmin: u8, zmax: u8) -> String {
     format!("{}-Z{zmin}-Z{zmax}.mbtiles", base_name(name))
 }
 
+fn tile_index(name: &str, fmt: &str) -> Option<u32> {
+    let (stem, ext) = name.rsplit_once('.')?;
+    let jpeg = fmt.eq_ignore_ascii_case("jpg") || fmt.eq_ignore_ascii_case("jpeg");
+    let ok = if jpeg {
+        ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("jpeg")
+    } else {
+        ext.eq_ignore_ascii_case(fmt)
+    };
+    ok.then(|| stem.parse().ok()).flatten()
+}
+
 pub struct PackInfo {
     pub path: PathBuf,
     pub name: String,
@@ -75,10 +86,7 @@ pub fn pack(
             };
             for f in std::fs::read_dir(c.path())?.flatten() {
                 let fname = f.file_name().to_string_lossy().into_owned();
-                if let Some(y) = fname
-                    .strip_suffix(&format!(".{fmt}"))
-                    .and_then(|s| s.parse::<u32>().ok())
-                {
+                if let Some(y) = tile_index(&fname, &fmt) {
                     levels.entry(zv).or_default().push((x, y, f.path()));
                 }
             }
@@ -98,23 +106,13 @@ pub fn pack(
     let partial = out_dir.join(format!("{final_name}.mbtiles.partial"));
     let _ = std::fs::remove_file(&partial);
 
-    // Bounds = intersection of per-zoom tile extents (robust to sparse low zooms).
+    // MBTiles bounds must enclose every available tile. Intersecting per-level
+    // extents can clip valid coverage when levels differ or files are sparse.
     let mut bounds: Option<[f64; 4]> = None;
     for (z, tiles) in &levels {
-        let mut e: Option<[f64; 4]> = None;
         for (x, y, _) in tiles {
-            e = Some(geo::union(e, &geo::tile_bounds(*z, *x, *y)));
+            bounds = Some(geo::union(bounds, &geo::tile_bounds(*z, *x, *y)));
         }
-        let e = e.unwrap();
-        bounds = Some(match bounds {
-            None => e,
-            Some(b) => [
-                b[0].max(e[0]),
-                b[1].max(e[1]),
-                b[2].min(e[2]),
-                b[3].min(e[3]),
-            ],
-        });
     }
     let b = bounds.unwrap();
     let (w, s) = geo::merc_to_lonlat(b[0], b[1]);
@@ -253,6 +251,30 @@ mod tests {
         assert!(validate_output_name(&"x".repeat(181)).is_err());
         assert_eq!(validate_output_name(" 香港 Map ").unwrap(), "香港 Map");
         assert_eq!(file_name("Map-Z1-Z2", 10, 18), "Map-Z10-Z18.mbtiles");
+    }
+
+    #[test]
+    fn pack_bounds_cover_sparse_levels() {
+        let dir = tempfile::tempdir().unwrap();
+        let xyz = dir.path().join("xyz");
+        std::fs::create_dir_all(xyz.join("1/0")).unwrap();
+        std::fs::create_dir_all(xyz.join("2/3")).unwrap();
+        std::fs::write(xyz.join("1/0/0.png"), b"west").unwrap();
+        std::fs::write(xyz.join("2/3/0.png"), b"east").unwrap();
+        std::fs::write(xyz.join("metadata.json"), br#"{"format":"png"}"#).unwrap();
+        let info = pack(&xyz, dir.path(), "Sparse", &[], &Ctx::detached()).unwrap();
+        let reader = Reader::open(&info.path).unwrap();
+        let bounds: Vec<f64> = reader.metadata["bounds"]
+            .split(',')
+            .map(|v| v.parse().unwrap())
+            .collect();
+        let expected = geo::union(Some(geo::tile_bounds(1, 0, 0)), &geo::tile_bounds(2, 3, 0));
+        let (west, south) = geo::merc_to_lonlat(expected[0], expected[1]);
+        let (east, north) = geo::merc_to_lonlat(expected[2], expected[3]);
+        assert!((bounds[0] - west).abs() < 1e-8);
+        assert!((bounds[1] - south).abs() < 1e-8);
+        assert!((bounds[2] - east).abs() < 1e-8);
+        assert!((bounds[3] - north).abs() < 1e-8);
     }
 
     #[test]

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="HKGeotiles Tool" Manufacturer="HKGeotiles" Version="$(Version)" UpgradeCode="A7C09F25-1A41-4E76-8D6B-E60F8E5DC510" Scope="perUser">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of HKGeotiles Tool is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="INSTALLFOLDER" Name="HKGeotiles Tool" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="HKGeotiles Tool" />
+    </StandardDirectory>
+
+    <Component Id="Executable" Directory="INSTALLFOLDER" Guid="*">
+      <File Id="hkgeotiles.exe" Source="$(BinaryPath)" KeyPath="yes" />
+    </Component>
+    <Component Id="StartMenuShortcut" Directory="ApplicationProgramsFolder" Guid="*">
+      <Shortcut Id="HKGeotilesShortcut" Name="HKGeotiles Tool" Target="[INSTALLFOLDER]hkgeotiles.exe" WorkingDirectory="INSTALLFOLDER" />
+      <RegistryValue Root="HKCU" Key="Software\HKGeotiles\Tool" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+      <RemoveFolder Id="RemoveApplicationProgramsFolder" On="uninstall" />
+    </Component>
+
+    <Feature Id="MainFeature" Title="HKGeotiles Tool" Level="1">
+      <ComponentRef Id="Executable" />
+      <ComponentRef Id="StartMenuShortcut" />
+    </Feature>
+  </Package>
+</Wix>

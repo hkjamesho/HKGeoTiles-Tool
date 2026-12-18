@@ -1,2 +1,4 @@
 /target/
+/dist/
+/Historical/
 .DS_Store

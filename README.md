@@ -9,6 +9,37 @@ The web interface is served on loopback and opened in your browser. Internet
 access is only needed for live map catalogs, source downloads, and online
 basemaps; local GeoTIFF processing and the offline basemap work without it.
 
+## V5.1.0 installers
+
+Download the installer for your platform from the V5.1.0 GitHub release:
+
+- **macOS:** open `HKGeotiles-Tool-v5.1.0-macos-arm64.zip` on Apple Silicon or
+  `HKGeotiles-Tool-v5.1.0-macos-x86_64.zip` on Intel, then open the included app.
+  If Gatekeeper warns about an unidentified developer, Control-click the app and
+  choose **Open**. The app is ad-hoc signed, not Apple-notarized.
+- **Windows:** run `HKGeotiles-Tool-v5.1.0-windows-x86_64.msi`. It installs for
+  the current user and adds a Start-menu shortcut. Confirm the unsigned-app
+  SmartScreen warning only when you trust this release.
+- **Linux:** run `HKGeotiles-Tool-v5.1.0-linux-x86_64.AppImage` directly, or
+  extract the `linux-x86_64.tar.gz` archive and run its `hkgeotiles` executable.
+  Make the AppImage executable with `chmod +x` if required. No installation is
+  needed for either Linux package.
+
+Each application starts the local web interface. Command-line options are also
+available by running the executable with `--help`.
+
+Local GeoTIFF mode accepts up to **5,000 files** for discovery, map previews,
+quality tests, and processing. Files are inspected sequentially without keeping
+all TIFF handles open. Merged rendering processes one GeoTIFF at a time while
+using tile workers within the current source. Large HTML lists are shortened for
+responsiveness, but no files are removed from the job.
+
+The release workflow `.github/workflows/release.yml` builds the macOS, Windows,
+and Linux packages natively on their respective GitHub-hosted platforms. Create
+and push a version tag such as `v5.1.0` to produce the release artifacts. The
+workflow also supports manual dispatch for artifact validation without creating
+a release.
+
 ## Build and run
 
 Install a current stable Rust toolchain, then build and start the interface:
@@ -47,13 +78,30 @@ The CLI also supports `--action pack` and `--action refresh`. Use
 `hkgeotiles --help` and `hkgeotiles <command> --help` for the installed binary's
 complete options.
 
+### CEDD LiDAR DSM / DTM
+
+Choose **Airborne LiDAR · DSM / DTM** in the source selector. The WFS index provides
+sheet footprints and official bulk-download URLs; it does not stream raw LiDAR points.
+The downloaded ZIP files contain floating-point elevation GeoTIFFs. DSM represents
+the surface including buildings and vegetation, while DTM represents the ground.
+Elevations use HK80 horizontal coordinates and metres above Hong Kong Principal Datum.
+
+**Hillshade** produces ordinary raster XYZ/MBTiles. **Terrain-RGB** produces lossless
+PNG tiles using Mapbox encoding (`height = -10000 + (R×65536 + G×256 + B) / 10`) for
+`raster-dem` clients such as MapLibre. Open a Terrain-RGB MBTiles output and enable
+**3D** in the overlay controls to preview it with adjustable vertical exaggeration.
+JPEG and lossy elevation transcoding are intentionally rejected. Z16–Z19 is a useful
+starting range; large areas and high zooms can require substantial download and render
+time.
+
 ## Features
 
 | Area | HK Geotiles Tool V4.7 capability | Rust implementation |
 | --- | --- | --- |
-| Sources | DOP1000 imagery and DOP5000 / TDOP orthophotos | Catalog and index driven source plans, years/products, sheet selection, area filters, and per-source limits |
+| Sources | DOP1000 imagery and DOP5000 / TDOP orthophotos | Catalog and index driven source plans, years/products, sheet selection, area filters, and per-source limits. DOP1000 click-to-select uses the bundled official CSDI sheet grid; download links stay live |
 | Historical maps | OLD600, survey series, and historical GeoTIFF packages | Survey catalogs and editions, historical package selection, cache-aware downloads, and per-series clipping options |
 | iB maps | iB1000, iB5000, iB10000, and iB20000 | Index-driven selection and source download/conversion |
+| Airborne LiDAR | CEDD DSM/DTM 2010 and 2020 | CSDI WFS footprint selection, bulk ZIP/Float32 GeoTIFF downloads, hillshade tiles, and Mapbox Terrain-RGB PNG tiles with 3D MapLibre preview |
 | Local data | Local GeoTIFF files and folders | Recursive local scans, optional HK80 interpretation, naming/layout settings, and map footprints |
 | Tile generation | XYZ output, resampling, zoom selection, and MBTiles | Web Mercator rendering, PNG/WebP/JPEG, resampling and sharpening controls, zoom batches, progress/cancellation, MBTiles output, and quality comparisons |
 | Spatial controls | Sheet filtering and map-area selection | Click-to-select sheets, drawn WGS84 bounds, test-tile picking, and master cutline GeoJSON |
@@ -124,4 +172,4 @@ These are possible extensions, not current dependencies or promises:
 
 Map and source data attribution: **Lands Department, HKSAR Government**.
 Basemap attribution is shown in the interface when the corresponding basemap
-is selected. OpenStreetMap basemap data is © OpenStreetMap contributors.
+is selected. The Esri topographic option uses Esri World Topo Map.

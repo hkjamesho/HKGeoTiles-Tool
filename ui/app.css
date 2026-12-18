@@ -124,6 +124,9 @@ button.primary { font-weight: 600; }
 .legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; border: 2px solid; }
 .overlay-ctl { display: flex; align-items: center; gap: 8px; }
 .overlay-ctl button { padding: 2px 8px; }
+.overlay-ctl .check { margin: 0; align-items: center; }
+#terrain-scale, .view-tools { display: flex; align-items: center; gap: 4px; }
+#terrain-exaggeration { width: 70px; }
 .mode-banner { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 3; background: var(--accent); color: #fff; border: 0; }
 .toast { position: absolute; bottom: 240px; left: 50%; transform: translateX(-50%); z-index: 5; background: var(--text); color: var(--bg); padding: 8px 14px; border-radius: 8px; box-shadow: var(--shadow); max-width: 80%; }
 .toast.error { background: var(--danger); color: #fff; }

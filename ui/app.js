@@ -8,6 +8,8 @@ const STORE = 'hkgeotiles.config.v5';
 const S = {
   token: '', defaults: {}, cfg: {}, lang: localStorage.getItem('hkgeotiles.lang') || 'zh',
   catalogs: null, map: null, mode: null, overlay: null, lastSeq: -1, lastState: '', crop: null, indexReq: 0,
+  rotating3d: false, rotationFrame: 0, rotationTime: 0,
+  overlayRefreshPending: false,
 };
 
 // ---------------------------------------------------------------- i18n
@@ -77,7 +79,13 @@ function setCfg(k, v, opts = {}) {
 }
 
 function onChange(k) {
-  if (['source', 'ortho_products', 'survey_catalog', 'work'].includes(k)) { updateVisibility(); renderSurveyYears(); loadIndex(); }
+  if (['source', 'ortho_products', 'lidar_products', 'survey_catalog', 'work'].includes(k)) { updateVisibility(); renderSurveyYears(); loadIndex(); }
+  if (k === 'lidar_style' && S.cfg.lidar_style === 'terrain-rgb') {
+    S.cfg.tile_format = 'png'; S.cfg.export_jpeg = false; S.cfg.export_webp = false; save(); writeAll();
+  }
+  if (k === 'years' && S.cfg.source === 'dop') loadIndex();
+  if ((k === 'survey_years' && S.cfg.source === 'survey') || (k === 'old600_years' && S.cfg.source === 'old600')) loadIndex();
+  if (k === 'work') scheduleOutputsScan();
   if (['zmin', 'zmax', 'zoom_batch_mode', 'zoom_batch_ranges'].includes(k)) { updateVisibility(); updateZoomBar(); }
   if (k === sheetsKey() || k === bboxKey()) updateSelection();
   if (k === 'source') { setPlan(null); setFootprints('local', []); }
@@ -95,8 +103,8 @@ function updateVisibility() {
   $$('[data-show-batch]').forEach(el => { el.hidden = el.dataset.showBatch !== S.cfg.zoom_batch_mode; });
 }
 
-const sheetsKey = () => ({ ortho37: 'ortho_sheets', survey: 'survey_sheets', old600: 'old600_sheets' })[S.cfg.source] || (S.cfg.source?.startsWith('ib') ? 'ib_sheets' : null);
-const bboxKey = () => ({ ortho37: 'ortho_bbox', survey: 'survey_bbox', old600: 'old600_bbox', dop: 'bbox' })[S.cfg.source] || (S.cfg.source?.startsWith('ib') ? 'ib_bbox' : null);
+const sheetsKey = () => ({ ortho37: 'ortho_sheets', dop: 'dop_sheets', survey: 'survey_sheets', old600: 'old600_sheets', lidar: 'lidar_sheets' })[S.cfg.source] || (S.cfg.source?.startsWith('ib') ? 'ib_sheets' : null);
+const bboxKey = () => ({ ortho37: 'ortho_bbox', survey: 'survey_bbox', old600: 'old600_bbox', dop: 'bbox', lidar: 'lidar_bbox' })[S.cfg.source] || (S.cfg.source?.startsWith('ib') ? 'ib_bbox' : null);
 const sheetList = () => (S.cfg[sheetsKey()] || '').split(/[\s,，]+/).map(s => s.trim().toUpperCase()).filter(Boolean);
 
 // ---------------------------------------------------------------- catalog-driven controls
@@ -182,21 +190,34 @@ function updateZoomHint() {
 
 // ---------------------------------------------------------------- map
 const BASEMAPS = {
-  landsd: () => [`https://mapapi.geodata.gov.hk/gs/api/v1.0.0/xyz/basemap/WGS84/{z}/{x}/{y}.png`, `https://mapapi.geodata.gov.hk/gs/api/v1.0.0/xyz/label/hk/${S.lang === 'en' ? 'en' : 'tc'}/WGS84/{z}/{x}/{y}.png`],
-  'landsd-img': () => [`https://mapapi.geodata.gov.hk/gs/api/v1.0.0/xyz/imagery/WGS84/{z}/{x}/{y}.png`, `https://mapapi.geodata.gov.hk/gs/api/v1.0.0/xyz/label/hk/${S.lang === 'en' ? 'en' : 'tc'}/WGS84/{z}/{x}/{y}.png`],
-  osm: () => ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+  landsd: () => [`https://mapapi.hkmapservice.gov.hk/gs/api/v1.0.0/xyz/basemap/WGS84/{z}/{x}/{y}.png`, `https://mapapi.hkmapservice.gov.hk/gs/api/v1.0.0/xyz/label/hk/${S.lang === 'en' ? 'en' : 'tc'}/WGS84/{z}/{x}/{y}.png`],
+  'landsd-img': () => [`https://mapapi.hkmapservice.gov.hk/gs/api/v1.0.0/xyz/imagery/WGS84/{z}/{x}/{y}.png`, `https://mapapi.hkmapservice.gov.hk/gs/api/v1.0.0/xyz/label/hk/${S.lang === 'en' ? 'en' : 'tc'}/WGS84/{z}/{x}/{y}.png`],
+  esri: () => ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}'],
   none: () => [],
 };
-const ATTR = { landsd: '© Map from Lands Department', 'landsd-img': '© Map from Lands Department', osm: '© OpenStreetMap contributors', none: '' };
-const COLORS = { index: '#7a8794', sel: '#0b6bcb', plan: '#e8590c', local: '#2f9e44', bbox: '#c2255c', tile: '#7048e8' };
+const ATTR = {
+  landsd: '© Map from Lands Department',
+  'landsd-img': '© Map from Lands Department',
+  esri: '© Esri, HERE, Garmin, OpenStreetMap contributors, and the GIS User Community',
+  none: '',
+};
+const BASEMAP_MAXZOOM = { landsd: 20, 'landsd-img': 20, esri: 19, none: 20 };
+const COLORS = { index: '#5c6770', sel: '#f08c00', selLine: '#d9480f', hover: '#1c7ed6', plan: '#e8590c', local: '#2f9e44', bbox: '#c2255c', tile: '#7048e8' };
+const YEAR_COLORS = ['#1c7ed6', '#2f9e44', '#9c36b5', '#0ca678', '#c2255c', '#7048e8', '#1098ad', '#d6336c', '#1971c2', '#37b24d'];
+const yearColor = fallback => ['match',
+  ['%', ['to-number', ['slice', ['to-string', ['get', 'years']], 0, 4], -1], YEAR_COLORS.length],
+  ...YEAR_COLORS.flatMap((c, i) => [i, c]),
+  fallback,
+];
+const selectedFilter = () => ['in', ['upcase', ['to-string', ['get', 'sheet']]], ['literal', sheetList()]];
 
 function setBasemap() {
   const m = S.map, key = $('#basemap').value;
   localStorage.setItem('hkgeotiles.basemap', key);
   for (const id of ['bm0', 'bm1']) { if (m.getLayer(id)) m.removeLayer(id); if (m.getSource(id)) m.removeSource(id); }
-  const before = m.getLayer('overlay') ? 'overlay' : 'index-fill';
+  const before = m.getLayer('overlay') ? 'overlay' : (m.getLayer('index-fill') ? 'index-fill' : undefined);
   BASEMAPS[key]().forEach((url, i) => {
-    m.addSource('bm' + i, { type: 'raster', tiles: [url], tileSize: 256, maxzoom: key === 'osm' ? 19 : 20, attribution: i ? undefined : ATTR[key] });
+    m.addSource('bm' + i, { type: 'raster', tiles: [url], tileSize: 256, maxzoom: BASEMAP_MAXZOOM[key] || 20, attribution: i ? undefined : ATTR[key] });
     m.addLayer({ id: 'bm' + i, type: 'raster', source: 'bm' + i }, i ? before : (m.getLayer('bm1') ? 'bm1' : before));
   });
 }
@@ -210,14 +231,17 @@ function initMap() {
     container: 'map', center: [114.15, 22.35], zoom: 10, maxZoom: 22, attributionControl: { compact: true },
     style: { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': dark ? '#11161c' : '#eef1f4' } }] },
   });
-  m.addControl(new maplibregl.NavigationControl(), 'top-right');
+  m.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
   m.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
   m.on('load', () => {
     for (const id of ['index', 'plan', 'local', 'bbox', 'tile']) m.addSource(id, { type: 'geojson', data: fc() });
-    m.addLayer({ id: 'index-fill', type: 'fill', source: 'index', paint: { 'fill-color': COLORS.index, 'fill-opacity': 0.04 } });
-    m.addLayer({ id: 'index-line', type: 'line', source: 'index', paint: { 'line-color': COLORS.index, 'line-width': 0.6, 'line-opacity': 0.7 } });
-    m.addLayer({ id: 'index-hover', type: 'line', source: 'index', filter: ['==', ['get', 'sheet'], ''], paint: { 'line-color': COLORS.sel, 'line-width': 2 } });
-    m.addLayer({ id: 'index-sel', type: 'fill', source: 'index', filter: ['in', ['get', 'sheet'], ['literal', []]], paint: { 'fill-color': COLORS.sel, 'fill-opacity': 0.25 } });
+    m.addLayer({ id: 'index-fill', type: 'fill', source: 'index', paint: { 'fill-color': yearColor(COLORS.index), 'fill-opacity': 0.16 } });
+    m.addLayer({ id: 'index-line', type: 'line', source: 'index', paint: { 'line-color': yearColor(COLORS.index), 'line-width': ['interpolate', ['linear'], ['zoom'], 9, 0.7, 13, 1.4, 16, 2], 'line-opacity': 0.9 } });
+    m.addLayer({ id: 'index-hover', type: 'fill', source: 'index', filter: ['==', ['get', 'sheet'], ''], paint: { 'fill-color': COLORS.hover, 'fill-opacity': 0.28 } });
+    m.addLayer({ id: 'index-hover-line', type: 'line', source: 'index', filter: ['==', ['get', 'sheet'], ''], paint: { 'line-color': COLORS.hover, 'line-width': 2.5 } });
+    m.addLayer({ id: 'index-sel', type: 'fill', source: 'index', filter: ['in', ['get', 'sheet'], ['literal', []]], paint: { 'fill-color': COLORS.sel, 'fill-opacity': 0.5 } });
+    m.addLayer({ id: 'index-sel-casing', type: 'line', source: 'index', filter: ['in', ['get', 'sheet'], ['literal', []]], paint: { 'line-color': '#ffffff', 'line-width': ['interpolate', ['linear'], ['zoom'], 9, 3.5, 13, 5, 16, 7], 'line-opacity': 0.95 } });
+    m.addLayer({ id: 'index-sel-line', type: 'line', source: 'index', filter: ['in', ['get', 'sheet'], ['literal', []]], paint: { 'line-color': COLORS.selLine, 'line-width': ['interpolate', ['linear'], ['zoom'], 9, 1.8, 13, 2.8, 16, 4] } });
     m.addLayer({ id: 'plan-fill', type: 'fill', source: 'plan', paint: { 'fill-color': COLORS.plan, 'fill-opacity': 0.18 } });
     m.addLayer({ id: 'plan-line', type: 'line', source: 'plan', paint: { 'line-color': COLORS.plan, 'line-width': 1.4 } });
     m.addLayer({ id: 'local-fill', type: 'fill', source: 'local', paint: { 'fill-color': COLORS.local, 'fill-opacity': 0.15 } });
@@ -234,18 +258,37 @@ function initMap() {
       if (S.mode) return;
       const p = e.features[0].properties;
       m.getCanvas().style.cursor = 'pointer';
-      if (layer === 'index-fill') m.setFilter('index-hover', ['==', ['get', 'sheet'], p.sheet]);
+      if (layer === 'index-fill') {
+        const hover = ['==', ['get', 'sheet'], p.sheet];
+        m.setFilter('index-hover', hover);
+        m.setFilter('index-hover-line', hover);
+      }
       const lines = layer === 'local-fill' ? [p.name, p.crs] : [p.sheet, p.group, p.years || p.date || p.year];
       popup.setLngLat(e.lngLat).setText(lines.filter(Boolean).join(' · ')).addTo(m);
     });
-    m.on('mouseleave', layer, () => { m.getCanvas().style.cursor = ''; popup.remove(); m.setFilter('index-hover', ['==', ['get', 'sheet'], '']); });
+    m.on('mouseleave', layer, () => {
+      m.getCanvas().style.cursor = ''; popup.remove();
+      const none = ['==', ['get', 'sheet'], ''];
+      m.setFilter('index-hover', none);
+      if (m.getLayer('index-hover-line')) m.setFilter('index-hover-line', none);
+    });
   }
   m.on('click', 'index-fill', e => {
     if (S.mode || !sheetsKey()) return;
     const sheet = String(e.features[0].properties.sheet).toUpperCase();
     const list = sheetList();
     const i = list.indexOf(sheet);
-    i >= 0 ? list.splice(i, 1) : list.push(sheet);
+    const adding = i < 0;
+    adding ? list.push(sheet) : list.splice(i, 1);
+    const src = S.cfg.source;
+    const yearKey = src === 'survey' ? 'survey_years' : src === 'old600' ? 'old600_years' : null;
+    if (adding && yearKey) {
+      const picked = String(e.features[0].properties.years || '').split(',').map(s => s.trim()).filter(Boolean);
+      const cur = new Set(S.cfg[yearKey] || []);
+      let changed = false;
+      for (const y of picked) if (!cur.has(y)) { cur.add(y); changed = true; }
+      if (changed) setCfg(yearKey, [...cur].sort());
+    }
     setCfg(sheetsKey(), list.join(', '), { write: true });
   });
 
@@ -301,7 +344,8 @@ function setMode(mode) {
 
 function updateSelection() {
   if (!S.map?.getLayer('index-sel')) return;
-  S.map.setFilter('index-sel', ['in', ['upcase', ['to-string', ['get', 'sheet']]], ['literal', sheetList()]]);
+  const filter = selectedFilter();
+  for (const id of ['index-sel', 'index-sel-casing', 'index-sel-line']) S.map.setFilter(id, filter);
   const k = bboxKey(), v = k && S.cfg[k];
   const p = typeof v === 'string' ? v.split(/[\s,，]+/).map(Number) : Array.isArray(v) ? v : [];
   setFootprints('bbox', p.length === 4 && p.every(Number.isFinite) ? [rectFeature({ lng: p[0], lat: p[1] }, { lng: p[2], lat: p[3] })] : []);
@@ -312,7 +356,7 @@ function updateLegend() {
   const m = S.map; if (!m?.getSource('index')) return;
   const items = [];
   const has = id => (m.getSource(id)._data?.features?.length ?? 0) > 0;
-  if (has('index')) items.push([COLORS.index, t('索引圖幅（點選加入）', 'Index sheets (click to select)')]);
+  if (has('index')) items.push([COLORS.index, t('索引圖幅（按年份變色，點選加入）', 'Index sheets (colour by year, click to select)')]);
   if (sheetList().length) items.push([COLORS.sel, t(`已選 ${sheetList().length} 幅`, `${sheetList().length} selected`)]);
   if (has('plan')) items.push([COLORS.plan, t('預覽計劃', 'Planned')]);
   if (has('local')) items.push([COLORS.local, t('本機圖源', 'Local files')]);
@@ -323,7 +367,7 @@ async function loadIndex() {
   if (!S.map?.getSource('index')) return;
   const req = ++S.indexReq;
   const src = S.cfg.source;
-  if (!['ortho37', 'survey', 'old600'].includes(src) && !src.startsWith('ib')) { setFootprints('index', []); return; }
+  if (!['ortho37', 'dop', 'survey', 'old600', 'lidar'].includes(src) && !src.startsWith('ib')) { setFootprints('index', []); return; }
   try {
     const gj = await api('/api/index', { config: S.cfg });
     if (req === S.indexReq) { S.map.getSource('index').setData(gj); updateSelection(); updateLegend(); }
@@ -347,8 +391,10 @@ function setPlan(p) {
   $('#plan-summary').innerHTML = t(`<b>${p.count}</b> 幅 · <b>${p.groupCount}</b> 個圖層`, `<b>${p.count}</b> sheets · <b>${p.groupCount}</b> layers`) +
     (est ? t(` · 約 <b>${est.tiles.toLocaleString()}</b> 磚 ≤ ${fmtBytes(est.bytes)}`, ` · ≈ <b>${est.tiles.toLocaleString()}</b> tiles ≤ ${fmtBytes(est.bytes)}`) : '') +
     (p.downloadOnly ? t(' · 只下載', ' · download only') : '');
-  $('#plan').innerHTML = `<table><tr><th>${t('圖層', 'Layer')}</th><th>${t('幅', 'Sheets')}</th><th>${t('輸出', 'Output')}</th></tr>` +
-    p.groups.map(g => `<tr><td><b>${esc(g.layer)}</b>${g.clip ? `<span class="badge">${t('裁框', 'clip')}</span>` : ''}${g.superseded ? `<div class="muted">${t('略過舊修訂', 'superseded')} ${g.superseded}</div>` : ''}${g.note ? `<div class="muted">${esc(g.note)}</div>` : ''}</td>
+  const shownGroups = p.groups.slice(0, 100);
+  $('#plan').innerHTML = (p.groups.length > shownGroups.length ? `<p class="hint">${t(`全部 ${p.groups.length} 個圖層均會處理；此表只顯示首 100 個。`, `All ${p.groups.length} layers will be processed; this table shows the first 100.`)}</p>` : '') +
+    `<table><tr><th>${t('圖層', 'Layer')}</th><th>${t('幅', 'Sheets')}</th><th>${t('輸出', 'Output')}</th></tr>` +
+    shownGroups.map(g => `<tr><td><b>${esc(g.layer)}</b>${g.clip ? `<span class="badge">${t('裁框', 'clip')}</span>` : ''}${g.superseded ? `<div class="muted">${t('略過舊修訂', 'superseded')} ${g.superseded}</div>` : ''}${g.note ? `<div class="muted">${esc(g.note)}</div>` : ''}</td>
       <td>${g.count}<div class="muted">${g.sheets.slice(0, 6).map(s => esc(s.sheet)).join(', ')}${g.sheets.length > 6 ? ' …' : ''}</div></td>
       <td>${g.mbtiles.map(esc).join('<br>') || '—'}${g.tiles != null ? `<div class="muted">${g.tiles.toLocaleString()} ${t('磚', 'tiles')}</div>` : ''}</td></tr>`).join('') + '</table>';
   const feats = p.footprints?.features || [];
@@ -416,39 +462,175 @@ function expandDock(open) {
 }
 
 // ---------------------------------------------------------------- outputs / overlay
-async function loadOutputs() {
-  const j = await api('/api/outputs', { config: S.cfg });
-  const list = $('#outputs');
-  if (!j.outputs.length) { list.innerHTML = `<div class="item muted">${t('工作資料夾內未有 MBTiles。', 'No MBTiles in the work folder yet.')}</div>`; return; }
-  list.replaceChildren(...j.outputs.map(o => {
-    const d = document.createElement('div');
-    d.className = 'item' + (S.overlay?.id === o.id ? ' active' : '');
-    const m = o.metadata;
-    d.innerHTML = `<div class="grow"><div><b></b></div><div class="meta"></div></div>`;
-    d.querySelector('b').textContent = o.name;
-    d.querySelector('.meta').textContent = `Z${m.minzoom}–Z${m.maxzoom} · ${(m.format || 'png').toUpperCase()} · ${fmtBytes(o.size)} · ${m.hk_geotiles_resampling || ''}/${m.hk_geotiles_sharpen || ''} · ${o.path}`;
-    d.onclick = () => { showOverlay(o); $$('#outputs .item').forEach(x => x.classList.remove('active')); d.classList.add('active'); };
-    return d;
-  }));
+let outputsTimer = null;
+let outputsScanning = false;
+function scheduleOutputsScan(delay = 250) {
+  clearTimeout(outputsTimer);
+  outputsTimer = setTimeout(() => guard(loadOutputs)(), delay);
 }
 
-function showOverlay(o) {
+async function loadOutputs() {
+  if (outputsScanning) return;
+  outputsScanning = true;
+  const list = $('#outputs');
+  if (!list.children.length) list.innerHTML = `<div class="item muted">${t('正在掃描 MBTiles…', 'Scanning MBTiles…')}</div>`;
+  let j;
+  try {
+    j = await api('/api/outputs', { config: S.cfg });
+  } finally {
+    outputsScanning = false;
+  }
+  const outputs = mergeOpened(j.outputs);
+  if (!outputs.length) {
+    if (S.overlay) removeOverlay();
+    const message = !j.exists
+      ? t(`資料夾尚未建立：${j.folder}`, `Folder does not exist yet: ${j.folder}`)
+      : t(`已掃描 ${j.folder}，未找到 MBTiles。可按「選擇 MBTiles…」直接開啟檔案。`, `Scanned ${j.folder}; no MBTiles found. Use “Choose MBTiles…” to open a file directly.`);
+    list.innerHTML = '';
+    const empty = document.createElement('div');
+    empty.className = 'item muted';
+    empty.textContent = message;
+    list.append(empty);
+    return;
+  }
+  const refreshedOverlay = S.overlay && outputs.find(o => o.path === S.overlay.path);
+  if (refreshedOverlay) showOverlay(refreshedOverlay, false);
+  else if (S.overlay) removeOverlay();
+  const notices = [];
+  if (j.errors.length || j.limited) {
+    const notice = document.createElement('div');
+    notice.className = 'item muted';
+    notice.textContent = j.limited
+      ? t(`找到超過 300 個檔案，現顯示最新 300 個。`, 'More than 300 files found; showing the newest 300.')
+      : t(`${j.errors.length} 個無效 MBTiles 已略過。`, `${j.errors.length} invalid MBTiles files were skipped.`);
+    notices.push(notice);
+  }
+  list.replaceChildren(...notices, ...outputs.map(outputItem));
+}
+
+function mergeOpened(scanned) {
+  const extra = (S.openedMbtiles || []).filter(o => !scanned.some(s => s.path === o.path));
+  return [...extra, ...scanned];
+}
+async function openMbtiles(path) {
+  const o = await api('/api/outputs/open', { path });
+  S.openedMbtiles = [o, ...(S.openedMbtiles || []).filter(x => x.path !== o.path)];
+  $('#browser').close();
+  const list = $('#outputs');
+  const item = outputItem(o);
+  item.classList.add('active');
+  const empty = list.querySelector('.item.muted');
+  if (empty && list.children.length === 1) list.replaceChildren(item);
+  else {
+    list.querySelector(`[data-path="${CSS.escape(o.path)}"]`)?.remove();
+    list.prepend(item);
+  }
+  $$('#outputs .item').forEach(x => x.classList.toggle('active', x === item));
+  showOverlay(o);
+  toast(t(`正在預覽 ${o.name}`, `Previewing ${o.name}`));
+}
+function outputItem(o) {
+  const d = document.createElement('div');
+  d.className = 'item' + (S.overlay?.path === o.path ? ' active' : '');
+  d.dataset.path = o.path;
+  const m = o.metadata;
+  d.innerHTML = `<div class="grow"><div><b></b></div><div class="meta"></div></div>`;
+  d.querySelector('b').textContent = o.name;
+  d.querySelector('.meta').textContent = `Z${m.minzoom}–Z${m.maxzoom} · ${(m.format || 'png').toUpperCase()} · ${fmtBytes(o.size)} · ${m.hk_geotiles_resampling || ''}/${m.hk_geotiles_sharpen || ''} · ${o.path}`;
+  d.onclick = () => { showOverlay(o); $$('#outputs .item').forEach(x => x.classList.remove('active')); d.classList.add('active'); };
+  return d;
+}
+function showOverlay(o, fit = true) {
   const m = S.map;
-  removeOverlay();
+  if (!m) return;
+  // Rebuilding a DEM while its style/tiles are settling can reset the camera.
+  // Keep the latest request and apply it once the terrain is stable.
+  if (!fit && S.overlay?.path === o.path && (!m.isStyleLoaded() || !m.areTilesLoaded())) {
+    if (S.overlayRefreshPending) return;
+    S.overlayRefreshPending = true;
+    m.once('idle', () => {
+      S.overlayRefreshPending = false;
+      if (S.overlay?.path === o.path) showOverlay(o, false);
+    });
+    return;
+  }
+  m.stop();
+  const restore = !fit && S.overlay?.path === o.path ? {
+    camera: { center: m.getCenter(), zoom: m.getZoom(), bearing: m.getBearing(), pitch: m.getPitch() },
+    terrain3d: $('#terrain-3d').checked,
+    exaggeration: +$('#terrain-exaggeration').value,
+    rotating: S.rotating3d,
+  } : null;
+  removeOverlay(!!restore);
   const md = o.metadata, b = (md.bounds || '').split(',').map(Number);
-  m.addSource('overlay', { type: 'raster', tiles: [location.origin + o.tiles], tileSize: 256, minzoom: +md.minzoom || 0, maxzoom: +md.maxzoom || 22, bounds: b.length === 4 ? b : undefined, attribution: md.attribution });
-  m.addLayer({ id: 'overlay', type: 'raster', source: 'overlay', paint: { 'raster-opacity': +$('#overlay-opacity').value, 'raster-resampling': 'linear' } }, 'index-fill');
+  const validBounds = b.length === 4 && b.every(Number.isFinite) && b[0] <= b[2] && b[1] <= b[3];
+  const parsedMin = Number(md.minzoom), parsedMax = Number(md.maxzoom);
+  const minzoom = Number.isFinite(parsedMin) ? Math.max(0, parsedMin) : 0;
+  const maxzoom = Number.isFinite(parsedMax) ? Math.max(minzoom, parsedMax) : 22;
+  const terrain = md.hk_geotiles_elevation === 'terrain-rgb';
+  m.addSource('overlay', { type: 'raster', tiles: [location.origin + o.tiles], tileSize: 256, minzoom, maxzoom, bounds: validBounds ? b : undefined, attribution: md.attribution });
+  if (terrain) {
+    m.addSource('overlay-dem', { type: 'raster-dem', tiles: [location.origin + o.tiles], tileSize: 256, encoding: 'mapbox', minzoom, maxzoom, bounds: validBounds ? b : undefined, attribution: md.attribution });
+    m.addLayer({ id: 'overlay', type: 'hillshade', source: 'overlay-dem', paint: { 'hillshade-exaggeration': 0.45 } }, 'index-fill');
+  } else {
+    m.addLayer({ id: 'overlay', type: 'raster', source: 'overlay', paint: { 'raster-opacity': +$('#overlay-opacity').value, 'raster-resampling': 'linear' } }, 'index-fill');
+  }
   S.overlay = o;
   $('#overlay-ctl').hidden = false;
+  $('#overlay-opacity').hidden = terrain;
+  const terrain3d = terrain && !!restore?.terrain3d;
+  $('#terrain-3d').checked = terrain3d;
+  $('#terrain-toggle').hidden = !terrain;
+  $('#terrain-scale').hidden = !terrain || !terrain3d;
+  $('#terrain-view').hidden = !terrain3d;
+  if (terrain3d) m.setTerrain({ source: 'overlay-dem', exaggeration: restore.exaggeration });
   $('#overlay-name').textContent = o.name;
   $('#xyz-url').textContent = location.origin + o.tiles;
-  if (b.length === 4) m.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 40, duration: 600 });
+  if (restore) {
+    m.jumpTo(restore.camera);
+    if (restore.rotating) setTerrainRotation(true);
+  } else if (fit && validBounds) {
+    const camera = m.cameraForBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 40 });
+    if (camera) m.jumpTo({ ...camera, zoom: Math.max(camera.zoom, minzoom) });
+  }
 }
-function removeOverlay() {
+function removeOverlay(preserveCamera = false) {
   const m = S.map;
+  if (!m) return;
+  setTerrainRotation(false);
+  if (m.getTerrain() && !preserveCamera) m.easeTo({ pitch: 0, duration: 300 });
+  m.setTerrain(null);
   if (m.getLayer('overlay')) m.removeLayer('overlay');
+  if (m.getSource('overlay-dem')) m.removeSource('overlay-dem');
   if (m.getSource('overlay')) m.removeSource('overlay');
   S.overlay = null; $('#overlay-ctl').hidden = true;
+  if (!preserveCamera) {
+    $('#terrain-3d').checked = false;
+    $('#terrain-toggle').hidden = true; $('#terrain-scale').hidden = true;
+    $('#overlay-opacity').hidden = false;
+  }
+  $('#terrain-view').hidden = true;
+}
+
+function setTerrainRotation(on) {
+  cancelAnimationFrame(S.rotationFrame);
+  S.rotating3d = on && S.overlay?.metadata.hk_geotiles_elevation === 'terrain-rgb';
+  S.rotationTime = 0;
+  const button = $('#terrain-rotate');
+  button.classList.toggle('on', S.rotating3d);
+  button.setAttribute('aria-pressed', String(S.rotating3d));
+  if (!S.rotating3d) return;
+  const rotate = time => {
+    if (!S.rotating3d) return;
+    if (S.rotationTime) {
+      const dt = Math.min(time - S.rotationTime, 100);
+      // Rotate only the camera bearing; do not refit or alter zoom/centre/pitch.
+      S.map.jumpTo({ bearing: S.map.getBearing() + dt * 0.006 });
+    }
+    S.rotationTime = time;
+    S.rotationFrame = requestAnimationFrame(rotate);
+  };
+  S.rotationFrame = requestAnimationFrame(rotate);
 }
 
 // ---------------------------------------------------------------- local scan
@@ -456,7 +638,8 @@ async function localScan() {
   const j = await api('/api/local/scan', { config: S.cfg });
   const feats = j.files.filter(f => f.ring).map(f => ({ type: 'Feature', properties: { name: f.name, crs: f.crs }, geometry: { type: 'Polygon', coordinates: [f.ring] } }));
   setFootprints('local', feats); fitFeatures(feats);
-  $('#local-list').replaceChildren(...j.files.map(f => {
+  const shown = j.files.slice(0, 200);
+  const items = shown.map(f => {
     const d = document.createElement('div');
     d.className = 'item';
     d.innerHTML = '<div class="grow"><div></div><div class="meta"></div></div>';
@@ -466,7 +649,14 @@ async function localScan() {
     else meta.textContent = `${f.width}×${f.height} · ${f.crs} · ${f.pixel.toPrecision(3)} ${f.crs === 'EPSG:4326' ? '°' : 'm'}/px${f.urban ? ' · ' + f.urban : ''}`;
     d.onclick = () => f.ring && fitFeatures([{ geometry: { coordinates: [f.ring] } }]);
     return d;
-  }));
+  });
+  if (j.files.length > shown.length) {
+    const note = document.createElement('div');
+    note.className = 'item muted';
+    note.textContent = t(`全部 ${j.files.length} 個 GeoTIFF 均已掃描並顯示於地圖；此清單只顯示首 200 個。`, `All ${j.files.length} GeoTIFFs were scanned and shown on the map; this list shows the first 200.`);
+    items.unshift(note);
+  }
+  $('#local-list').replaceChildren(...items);
   toast(t(`找到 ${j.files.length} 個 GeoTIFF`, `Found ${j.files.length} GeoTIFFs`));
 }
 
@@ -474,7 +664,9 @@ async function localScan() {
 const Browser = { target: null, mode: 'dir', sel: null };
 async function browse(target, mode) {
   Browser.target = target; Browser.mode = mode; Browser.sel = null;
-  const cur = target.startsWith('#') ? $(target).value : (Array.isArray(S.cfg[target]) ? S.cfg[target].at(-1) : S.cfg[target]);
+  const cur = mode === 'mbtiles'
+    ? S.cfg.work
+    : target.startsWith('#') ? $(target).value : (Array.isArray(S.cfg[target]) ? S.cfg[target].at(-1) : S.cfg[target]);
   $('#browser').showModal();
   await browserGo(cur || '');
 }
@@ -483,9 +675,11 @@ async function browserGo(path) {
   try { j = await api('/api/fs/list', { path }); } catch (e) { if (path) { const parent = path.replace(/[\\/][^\\/]*$/, ''); return browserGo(parent === path ? '' : parent); } throw e; }
   $('#browser-path').value = j.path;
   Browser.parent = j.parent; Browser.sel = null;
-  $('#browser-hint').textContent = Browser.mode === 'file' ? t('選取檔案後按「選擇」', 'Select a file, then Choose') : t('可選取檔案，或使用目前資料夾', 'Select a file, or use the current folder');
-  $('#browser-pick').textContent = Browser.mode === 'file' ? t('選擇', 'Choose') : t('選擇所選／此資料夾', 'Use selection / this folder');
-  $('#browser-list').replaceChildren(...j.entries.filter(e => e.dir || Browser.mode !== 'dir').map(e => {
+  $('#browser-hint').textContent = Browser.mode === 'mbtiles'
+    ? t('選取 .mbtiles，雙擊或按「預覽」', 'Select a .mbtiles file, then double-click or Preview')
+    : Browser.mode === 'file' ? t('選取檔案後按「選擇」', 'Select a file, then Choose') : t('可選取檔案，或使用目前資料夾', 'Select a file, or use the current folder');
+  $('#browser-pick').textContent = Browser.mode === 'mbtiles' ? t('預覽', 'Preview') : Browser.mode === 'file' ? t('選擇', 'Choose') : t('選擇所選／此資料夾', 'Use selection / this folder');
+  $('#browser-list').replaceChildren(...j.entries.filter(e => e.dir || (Browser.mode === 'mbtiles' ? e.name.toLowerCase().endsWith('.mbtiles') : Browser.mode !== 'dir')).map(e => {
     const li = document.createElement('li');
     li.innerHTML = `<span>${e.dir ? '📁' : '🗺'}</span><span class="n"></span><span class="size">${e.dir ? '' : fmtBytes(e.size || 0)}</span>`;
     li.querySelector('.n').textContent = e.name;
@@ -495,6 +689,10 @@ async function browserGo(path) {
   }));
 }
 function pickPath(p) {
+  if (Browser.mode === 'mbtiles') {
+    if (!p || !p.toLowerCase().endsWith('.mbtiles')) return toast(t('請選擇 .mbtiles 檔案', 'Choose a .mbtiles file'), true);
+    return guard(openMbtiles)(p);
+  }
   const tg = Browser.target;
   if (tg.startsWith('#')) $(tg).value = p;
   else if (Browser.mode === 'append') { const v = [...(S.cfg[tg] || [])]; if (!v.includes(p)) v.push(p); setCfg(tg, v, { write: true }); }
@@ -549,14 +747,16 @@ async function loadCatalogs() {
 async function boot() {
   const theme = localStorage.getItem('hkgeotiles.theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
   document.documentElement.dataset.theme = theme;
-  $('#basemap').value = localStorage.getItem('hkgeotiles.basemap') || 'landsd';
+  const savedBase = localStorage.getItem('hkgeotiles.basemap');
+  $('#basemap').value = BASEMAPS[savedBase] ? savedBase : 'landsd';
   const st = await api('/api/state');
   S.token = st.token; S.defaults = st.defaults;
+  S.catalogs = { survey: [], historical: st.historical || [] };
   $('#version').textContent = 'v' + st.version;
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(STORE) || '{}'); } catch { /* ignore */ }
   S.cfg = { ...st.defaults, ...saved };
-  bindForm(); writeAll(); applyLang();
+  bindForm(); writeAll(); applyLang(); renderTownEditions();
 
   $$('.tabs button').forEach(b => b.onclick = () => {
     $$('.tabs button').forEach(x => x.classList.toggle('active', x === b));
@@ -574,7 +774,7 @@ async function boot() {
   $('#browser-up').onclick = guard(() => Browser.parent && browserGo(Browser.parent));
   $('#browser-go').onclick = guard(() => browserGo($('#browser-path').value));
   $('#browser-path').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); guard(browserGo)($('#browser-path').value); } };
-  $('#browser-pick').onclick = () => { if (Browser.mode === 'file' && !Browser.sel) return toast(t('請先選取檔案', 'Select a file first'), true); pickPath(Browser.sel || $('#browser-path').value); };
+  $('#browser-pick').onclick = () => { if ((Browser.mode === 'file' || Browser.mode === 'mbtiles') && !Browser.sel) return toast(t('請先選取檔案', 'Select a file first'), true); pickPath(Browser.sel || $('#browser-path').value); };
 
   $('#preview').onclick = guard(async () => {
     $('#preview').disabled = true;
@@ -587,8 +787,34 @@ async function boot() {
   $('#refresh-index').onclick = guard(() => runAction('refresh'));
   $('#local-scan').onclick = guard(localScan);
   $('#outputs-refresh').onclick = guard(loadOutputs);
-  $('#open-work').onclick = guard(() => api('/api/open', { path: S.cfg.work }));
+  $('#open-mbtiles').onclick = guard(() => browse('preview-mbtiles', 'mbtiles'));
+  $('#open-work').onclick = guard(async () => {
+    const opened = await api('/api/open', { path: S.cfg.work });
+    toast(t(`已開啟：${opened.path}`, `Opened: ${opened.path}`));
+    scheduleOutputsScan();
+  });
   $('#overlay-opacity').oninput = e => S.map.getLayer('overlay') && S.map.setPaintProperty('overlay', 'raster-opacity', +e.target.value);
+  $('#terrain-3d').onchange = e => {
+    const on = e.target.checked && S.overlay?.metadata.hk_geotiles_elevation === 'terrain-rgb';
+    if (!on) setTerrainRotation(false);
+    S.map.stop();
+    $('#terrain-scale').hidden = !on;
+    $('#terrain-view').hidden = !on;
+    S.map.setTerrain(on ? { source: 'overlay-dem', exaggeration: +$('#terrain-exaggeration').value } : null);
+    S.map.easeTo({ pitch: on ? 60 : 0, duration: 500 });
+  };
+  $('#terrain-exaggeration').oninput = e => {
+    if ($('#terrain-3d').checked) S.map.setTerrain({ source: 'overlay-dem', exaggeration: +e.target.value });
+  };
+  $('#terrain-top').onclick = () => {
+    setTerrainRotation(false);
+    S.map.stop();
+    // Top view only changes pitch: never reset zoom or centre.
+    S.map.jumpTo({ pitch: 0 });
+  };
+  $('#terrain-rotate').onclick = () => setTerrainRotation(!S.rotating3d);
+  S.map?.on('dragstart', () => setTerrainRotation(false));
+  S.map?.on('rotatestart', () => setTerrainRotation(false));
   $('#overlay-off').onclick = () => { removeOverlay(); $$('#outputs .item').forEach(x => x.classList.remove('active')); };
   $('#overlay-zoom').onclick = () => S.overlay && showOverlay(S.overlay);
   $('#dock-toggle').onclick = () => expandDock($('#dock').classList.contains('collapsed'));
@@ -613,6 +839,10 @@ async function boot() {
 
   initMap();
   guard(loadCatalogs)();
+  guard(loadOutputs)();
+  setInterval(() => {
+    if ($('.tabs button[data-tab="output"]')?.classList.contains('active')) guard(loadOutputs)();
+  }, 5000);
   poll();
 }
 

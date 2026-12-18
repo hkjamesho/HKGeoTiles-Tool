@@ -1,6 +1,6 @@
 [package]
 name = "hkgeotiles-tool"
-version = "5.0.0"
+version = "5.1.0"
 edition = "2024"
 description = "HK Geotiles Tool — standalone Rust tile builder for Hong Kong LandsD / CSDI map sources"
 license = "MIT"
@@ -24,7 +24,7 @@ parking_lot = "0.12"
 proj4rs = "0.3"
 rayon = "1"
 regex = "1"
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "json"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "json", "gzip"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
 rust-embed = "8"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
@@ -42,6 +42,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 fs4 = { version = "0.13", features = ["sync"] }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 chrono-tz = { version = "0.10", default-features = false }
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 
 [dev-dependencies]
 tempfile = "3"

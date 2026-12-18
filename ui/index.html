@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="/ui/vendor/maplibre-gl.css">
 <link rel="stylesheet" href="/ui/app.css">
 <script src="/ui/vendor/maplibre-gl.js" defer></script>
-<script src="/ui/app.js" defer></script>
+<script src="/ui/app.js?v=esri-basemap" defer></script>
 </head>
 <body>
 <header class="top">
@@ -19,7 +19,7 @@
       <select id="basemap">
         <option value="landsd" data-t="地政總署地形圖|LandsD topographic"></option>
         <option value="landsd-img" data-t="地政總署影像|LandsD imagery"></option>
-        <option value="osm">OpenStreetMap</option>
+        <option value="esri" data-t="Esri 地形圖|Esri topographic"></option>
         <option value="none" data-t="無（離線）|None (offline)"></option>
       </select></label>
     <button id="lang" class="ghost" title="Language">EN</button>
@@ -52,6 +52,9 @@
           <option value="ib5000">iB5000</option>
           <option value="ib10000">iB10000</option>
           <option value="ib20000">iB20000</option>
+        </optgroup>
+        <optgroup data-tl="三維高程|3D elevation">
+          <option value="lidar" data-t="空載激光 LiDAR · DSM／DTM|Airborne LiDAR · DSM / DTM"></option>
         </optgroup>
         <optgroup data-tl="本機|Local">
           <option value="local" data-t="本機 GeoTIFF · 檔案或資料夾|Local GeoTIFF files / folders"></option>
@@ -87,8 +90,9 @@
         <label class="field"><span data-t="影像版本|Variant"></span><select data-k="variant"><option value="P" data-t="P · 純影像（建議）|P · plain (recommended)"></option><option value="G" data-t="G · 方格網|G · with grid"></option></select></label>
         <label class="field"><span data-t="每年圖幅上限|Sheets per year"></span><input type="number" min="0" data-k="limit"></label>
       </div>
+      <label class="field"><span data-t="指定圖幅（地圖點選或輸入）|Sheets (click map or type)"></span><input data-k="dop_sheets" data-sheets></label>
       <label class="field bbox"><span data-t="WGS84 範圍（可留空）|WGS84 bbox (optional)"></span><span class="inline"><input data-k="bbox" data-bbox placeholder="west,south,east,north"><button class="ghost draw" type="button" data-t="畫框|Draw"></button></span></label>
-      <p class="hint" data-t="DOP1000 圖幅由 CSDI 即時查詢，按「預覽」後顯示於地圖。|DOP1000 sheets are queried live from CSDI and appear on the map after Preview."></p>
+      <p class="hint" data-t="索引為官方 CSDI 圖幅格網，可點選加入。下載連結仍即時查詢；未指定圖幅時，按範圍與每年上限選取。|The index is the official CSDI sheet grid; click to select. Download links are still queried live. With no sheets selected, the bbox and per-year limit choose the sheets."></p>
     </div>
 
     <!-- Survey -->
@@ -116,6 +120,7 @@
         <label class="field"><span data-t="年份範圍|Years"></span><select data-k="hp1c_yearmode"><option value="selected" data-t="勾選年份|Selected years"></option><option value="all" data-t="全部年份|All years"></option></select></label>
       </div>
       <fieldset class="chips years" id="survey-years"><legend data-t="版本年（可多選）|Edition years (multi-select)"></legend><div class="chip-box"></div></fieldset>
+      <p class="hint" data-t="勾選年份後，地圖只顯示該年圖幅。直接點選地圖會一併選取該年。|Check a year to show only that year's sheets. Clicking the map also selects its year."></p>
       <div class="row2">
         <label class="field"><span data-t="每年圖幅上限|Sheets per year"></span><input type="number" min="0" data-k="survey_limit"></label>
         <label class="field"><span data-t="圖層命名|Layer naming"></span><select data-k="survey_naming"><option value="year" data-t="系列＋版本年|Series + year"></option><option value="custom" data-t="自訂名稱＋系列＋年|Custom + series + year"></option></select></label>
@@ -134,6 +139,7 @@
         <label><input type="checkbox" data-k="old600_years" value="1922">1922</label>
         <label><input type="checkbox" data-k="old600_years" value="1935">1935</label>
       </fieldset>
+      <p class="hint" data-t="勾選年份後，地圖只顯示該年圖幅。直接點選地圖會一併選取該年。|Check a year to show only that year's sheets. Clicking the map also selects its year."></p>
       <label class="field"><span data-t="每年圖幅上限|Sheets per year"></span><input type="number" min="0" data-k="old600_limit"></label>
       <label class="field"><span data-t="指定圖幅（地圖點選或輸入）|Sheets (click map or type)"></span><input data-k="old600_sheets" data-sheets></label>
       <label class="field bbox"><span data-t="WGS84 範圍（可留空）|WGS84 bbox (optional)"></span><span class="inline"><input data-k="old600_bbox" data-bbox placeholder="west,south,east,north"><button class="ghost draw" type="button" data-t="畫框|Draw"></button></span></label>
@@ -158,10 +164,29 @@
       <label class="check"><input type="checkbox" data-k="historical_convert"><span data-t="下載後生成 XYZ 圖磚|Render tiles after download"></span></label>
     </div>
 
+    <!-- CEDD airborne LiDAR -->
+    <div data-show="lidar">
+      <fieldset class="chips"><legend data-t="高程產品（可多選）|Elevation products (multi-select)"></legend>
+        <label><input type="checkbox" data-k="lidar_products" value="DSM_2020">DSM 2020</label>
+        <label><input type="checkbox" data-k="lidar_products" value="DTM_2020">DTM 2020</label>
+        <label><input type="checkbox" data-k="lidar_products" value="DSM_2010">DSM 2010</label>
+        <label><input type="checkbox" data-k="lidar_products" value="DTM_2010">DTM 2010</label>
+      </fieldset>
+      <div class="row2">
+        <label class="field"><span data-t="每產品圖幅上限|Sheets per product"></span><input type="number" min="0" data-k="lidar_limit"></label>
+        <label class="field"><span data-t="圖磚用途|Tile output"></span>
+          <select data-k="lidar_style"><option value="hillshade" data-t="暈渲圖 · 二維疊加|Hillshade · 2D overlay"></option><option value="terrain-rgb" data-t="Terrain-RGB · 三維地形|Terrain-RGB · 3D terrain"></option></select></label>
+      </div>
+      <label class="field"><span data-t="指定圖幅（地圖點選或輸入）|Sheets (click map or type)"></span><input data-k="lidar_sheets" data-sheets></label>
+      <label class="field bbox"><span data-t="WGS84 範圍（可留空）|WGS84 bbox (optional)"></span><span class="inline"><input data-k="lidar_bbox" data-bbox placeholder="west,south,east,north"><button class="ghost draw" type="button" data-t="畫框|Draw"></button></span></label>
+      <p class="hint" data-t="WFS 提供圖幅範圍與下載網址；程式下載 ZIP 內的 Float32 高程 GeoTIFF。DSM 含建築及地表物，DTM 為地面。Terrain-RGB 只支援 PNG；建議 Z16–Z19，原始高程以香港主水平基準米計。|The WFS supplies sheet footprints and download URLs; each ZIP contains a Float32 elevation GeoTIFF. DSM includes buildings and surface objects; DTM represents the ground. Terrain-RGB requires PNG; Z16–Z19 is recommended. Elevations are in metres above Hong Kong Principal Datum."></p>
+    </div>
+
     <!-- Local -->
     <div data-show="local">
       <label class="field"><span data-t="本機圖源（每行一個檔案或資料夾）|Local sources (one file or folder per line)"></span>
         <textarea data-k="local_paths" data-lines rows="3" spellcheck="false"></textarea></label>
+      <p class="hint" data-t="最多 5,000 個 GeoTIFF；逐幅開啟及釋放檔案，合併模式不會同時保留全部 TIFF 檔案控制代碼。|Up to 5,000 GeoTIFFs. Files are opened and released one at a time; merged mode does not retain every TIFF handle."></p>
       <div class="btns"><button type="button" class="ghost" data-browse="local_paths" data-browse-mode="append" data-t="瀏覽…|Browse…"></button><button type="button" class="ghost" id="local-scan" data-t="檢查並顯示於地圖|Scan & show on map"></button></div>
       <div class="row2">
         <label class="field"><span data-t="分組方式|Grouping"></span><select data-k="local_layout">
@@ -205,10 +230,13 @@
         <option value="auto" data-t="自動（建議）|Auto (recommended)"></option><option value="average" data-t="Average · 縮小抗鋸齒|Average · anti-aliased"></option><option value="lanczos" data-t="Lanczos · 較銳利|Lanczos · sharper"></option>
         <option value="cubic" data-t="Cubic · 平衡|Cubic · balanced"></option><option value="bilinear" data-t="Bilinear · 柔和|Bilinear · soft"></option><option value="nearest" data-t="Nearest · 不平滑|Nearest · no smoothing"></option><option value="legacy" data-t="舊版相容|Legacy"></option></select></label>
       <label class="field"><span data-t="銳化|Sharpen"></span><select data-k="sharpen"><option value="light" data-t="輕度|Light"></option><option value="off" data-t="關閉|Off"></option></select></label>
-      <label class="field"><span data-t="圖磚格式|Tile format"></span><select data-k="tile_format"><option value="png" data-t="PNG · 無損|PNG · lossless"></option><option value="webp" data-t="WebP · 無損|WebP · lossless"></option></select></label>
-      <label class="field"><span data-t="轉磚 workers|Tile workers"></span><select data-k="tile_workers" data-num><option value="1">1</option><option value="2">2</option><option value="4">4</option><option value="8">8</option></select></label>
+      <label class="field"><span data-t="圖磚格式|Tile format"></span><select data-k="tile_format"><option value="png" data-t="PNG · 無損（預設）|PNG · lossless (default)"></option><option value="jpeg" data-t="JPEG · .jpg，較小檔案|JPEG · .jpg, smaller files"></option><option value="webp" data-t="WebP · 無損|WebP · lossless"></option></select></label>
+      <label class="field"><span data-t="轉磚 workers|Tile workers"></span><select data-k="tile_workers" data-num><option value="0" data-t="自動（CPU／記憶體）|Auto (CPU / RAM)"></option><option value="1">1</option><option value="2">2</option><option value="4">4</option><option value="8">8</option><option value="12">12</option><option value="16">16</option><option value="24">24</option><option value="32">32</option><option value="48">48</option><option value="64">64</option><option value="128">128</option><option value="256">256</option><option value="512">512</option><option value="1024">1024</option><option value="2048">2048</option></select></label>
     </div>
     <label class="check"><input type="checkbox" data-k="mbtiles"><span data-t="完成後自動打包 MBTiles|Pack MBTiles after rendering"></span></label>
+    <label class="check"><input type="checkbox" data-k="export_jpeg"><span data-t="同時另存 JPEG（.jpg，透明變白，品質 90）|Also export JPEG (.jpg, transparency becomes white, quality 90)"></span></label>
+    <label class="check"><input type="checkbox" data-k="export_webp"><span data-t="同時另存 WebP（無損，保留透明）|Also export lossless WebP (keeps transparency)"></span></label>
+    <p class="hint" data-t="主格式預設 PNG。選 JPEG 或 WebP 會直接以該格式渲染；勾選「同時另存」則在渲染後轉檔，不必重算原圖。非 PNG 輸出在 Formats/jpeg 或 Formats/webp。|PNG is the default. Choosing JPEG or WebP renders in that format. “Also export” transcodes after rendering, without warping the source again. Non-PNG output goes under Formats/jpeg or Formats/webp."></p>
 
     <details>
       <summary data-t="進階設定|Advanced"></summary>
@@ -225,7 +253,7 @@
     </details>
 
     <h3 data-t="輸出檔案|Outputs"></h3>
-    <div class="btns"><button type="button" class="ghost" id="outputs-refresh" data-t="重新整理|Refresh"></button><button type="button" class="ghost" id="open-work" data-t="開啟資料夾|Open folder"></button></div>
+    <div class="btns"><button type="button" class="ghost" id="outputs-refresh" data-t="重新整理|Refresh"></button><button type="button" class="ghost" id="open-mbtiles" data-t="選擇 MBTiles…|Choose MBTiles…"></button><button type="button" class="ghost" id="open-work" data-t="開啟資料夾|Open folder"></button></div>
     <div class="list" id="outputs"></div>
   </section>
 
@@ -288,6 +316,12 @@
     <div class="overlay-ctl" id="overlay-ctl" hidden>
       <span id="overlay-name"></span>
       <input type="range" min="0" max="1" step="0.05" value="1" id="overlay-opacity" aria-label="Opacity">
+      <label class="check" id="terrain-toggle" hidden><input type="checkbox" id="terrain-3d"><span data-t="三維|3D"></span></label>
+      <label id="terrain-scale" hidden><span data-t="高度|Height"></span><input type="range" min="0.2" max="3" step="0.1" value="1.2" id="terrain-exaggeration"></label>
+      <span class="view-tools" id="terrain-view" hidden>
+        <button class="ghost" id="terrain-top" type="button" data-t="頂視|Top" title="Top-down 3D view"></button>
+        <button class="ghost" id="terrain-rotate" type="button" data-t="旋轉|Rotate" aria-pressed="false" title="Rotate without changing zoom"></button>
+      </span>
       <button class="ghost" id="overlay-zoom" data-t="縮放至|Zoom to"></button>
       <button class="ghost" id="overlay-off" aria-label="Remove">✕</button>
     </div>

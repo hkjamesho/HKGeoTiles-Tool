@@ -1,16 +1,16 @@
 //! XYZ tile pyramid builder: per-pixel inverse warp from GeoTIFF sources into Web Mercator.
 use crate::geo::{self, Bounds, Crs, Footprint, TILE};
-use crate::geotiff::GeoTiff;
+use crate::geotiff::{ElevationMode, GeoTiff, decode_terrain_height, encode_terrain_height};
 use crate::jobs::Ctx;
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use image::{ImageBuffer, Rgba, RgbaImage};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -22,6 +22,39 @@ pub enum Resampling {
     Bilinear,
     Nearest,
     Legacy,
+}
+
+const MAX_WORKERS: usize = 2048;
+const AUTOMATIC_WORKER_MEMORY_BYTES: u64 = 256 << 20;
+
+fn cpu_workers() -> usize {
+    std::thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(4)
+        .clamp(1, MAX_WORKERS)
+}
+
+fn available_memory_bytes() -> Option<u64> {
+    let mut system = sysinfo::System::new().ok()?;
+    system.refresh_memory();
+    Some(system.available_memory()).filter(|&bytes| bytes > 0)
+}
+
+fn automatic_worker_count(available_bytes: u64, cpus: usize) -> usize {
+    let memory_limit = usize::try_from(available_bytes / AUTOMATIC_WORKER_MEMORY_BYTES)
+        .unwrap_or(usize::MAX)
+        .clamp(1, MAX_WORKERS);
+    cpus.clamp(1, MAX_WORKERS).min(memory_limit)
+}
+
+pub fn worker_count(requested: usize) -> usize {
+    if requested == 0 {
+        available_memory_bytes()
+            .map(|bytes| automatic_worker_count(bytes, cpu_workers()))
+            .unwrap_or_else(cpu_workers)
+    } else {
+        requested.clamp(1, MAX_WORKERS)
+    }
 }
 
 impl Resampling {
@@ -50,6 +83,8 @@ impl Resampling {
 #[serde(rename_all = "lowercase")]
 pub enum TileFormat {
     Png,
+    #[serde(alias = "jpg")]
+    Jpeg,
     Webp,
 }
 
@@ -57,6 +92,7 @@ impl TileFormat {
     pub fn ext(self) -> &'static str {
         match self {
             TileFormat::Png => "png",
+            TileFormat::Jpeg => "jpg",
             TileFormat::Webp => "webp",
         }
     }
@@ -76,35 +112,69 @@ pub struct RenderOpts {
 /// One raster contributing to a layer. Earlier sources own overlapping pixels.
 #[derive(Clone)]
 pub struct Source {
-    pub tiff: Arc<GeoTiff>,
+    path: PathBuf,
+    assume_hk80: bool,
+    tiff: OnceLock<Arc<GeoTiff>>,
+    merc_extent: OnceLock<Bounds>,
     /// Exclusive map area in HK80 metres (index neatline); `None` = whole raster.
     pub footprint: Option<Footprint>,
     /// Optional user cutline (can only shrink the footprint).
     pub cutline: Option<Footprint>,
     /// Trim this many raster pixels from every edge (scan collars).
     pub border_px: u32,
+    /// Used only by floating-point elevation GeoTIFFs.
+    pub elevation: ElevationMode,
+    pub elevation_only: bool,
     pub label: String,
 }
 
 impl Source {
-    pub fn new(tiff: Arc<GeoTiff>) -> Self {
-        let label = tiff
-            .path
+    pub fn deferred(path: &Path, assume_hk80: bool) -> Self {
+        let label = path
             .file_name()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
         Source {
-            tiff,
+            path: path.to_path_buf(),
+            assume_hk80,
+            tiff: OnceLock::new(),
+            merc_extent: OnceLock::new(),
             footprint: None,
             cutline: None,
             border_px: 0,
+            elevation: ElevationMode::Hillshade,
+            elevation_only: false,
             label,
         }
     }
 
+    #[cfg(test)]
+    pub fn new(tiff: Arc<GeoTiff>) -> Self {
+        let s = Self::deferred(&tiff.path, true);
+        let _ = s.tiff.set(tiff);
+        s
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn tiff(&self) -> Result<Arc<GeoTiff>> {
+        if let Some(t) = self.tiff.get() {
+            return Ok(t.clone());
+        }
+        let t = Arc::new(GeoTiff::open(&self.path, self.assume_hk80)?);
+        let _ = self.tiff.set(t.clone());
+        Ok(t)
+    }
+
     /// Web-Mercator extent of the part of the raster that can be drawn.
+    /// This is immutable for a prepared Source, so do not reproject it for every tile.
     pub fn merc_bounds(&self) -> Result<Bounds> {
-        let mut b = self.tiff.merc_bounds()?;
+        if let Some(b) = self.merc_extent.get() {
+            return Ok(*b);
+        }
+        let mut b = self.tiff()?.merc_bounds()?;
         for f in [&self.footprint, &self.cutline].into_iter().flatten() {
             let fb = geo::bounds_to_merc(Crs::Hk80, &f.bounds)?;
             b = [
@@ -114,6 +184,7 @@ impl Source {
                 b[3].min(fb[3]),
             ];
         }
+        let _ = self.merc_extent.set(b);
         Ok(b)
     }
 }
@@ -258,9 +329,22 @@ fn sample(
     if x1 < x0 || y1 < y0 {
         return [0; 4];
     }
-    let wx: Vec<f64> = (x0..=x1)
-        .map(|x| kernel(mode, (x as f64 - cx) / fs))
-        .collect();
+    // gdal2tiles-style kernels keep weights on the stack. A per-pixel Vec here
+    // dominates runtime once many workers allocate at once.
+    let n = (x1 - x0 + 1) as usize;
+    let mut stack = [0.0f64; 48];
+    let heap;
+    let wx: &[f64] = if n <= stack.len() {
+        for (i, x) in (x0..=x1).enumerate() {
+            stack[i] = kernel(mode, (x as f64 - cx) / fs);
+        }
+        &stack[..n]
+    } else {
+        heap = (x0..=x1)
+            .map(|x| kernel(mode, (x as f64 - cx) / fs))
+            .collect::<Vec<_>>();
+        &heap
+    };
     let mut acc = [0.0f64; 4];
     let mut wsum = 0.0;
     for y in y0..=y1 {
@@ -364,23 +448,61 @@ pub fn render_tile(
     sharpen: bool,
 ) -> Result<Option<RgbaImage>> {
     let tb = geo::tile_bounds(z, x, y);
+    let px = (tb[2] - tb[0]) / TILE as f64;
+    let padded = [
+        tb[0] - PAD as f64 * px,
+        tb[1] - PAD as f64 * px,
+        tb[2] + PAD as f64 * px,
+        tb[3] + PAD as f64 * px,
+    ];
+    let mut active = Vec::new();
+    for source in sources {
+        if geo::bounds_intersect(&source.merc_bounds()?, &padded) {
+            active.push(source);
+        }
+    }
+    render_tile_active(&active, z, x, y, mode, sharpen)
+}
+
+/// Render an already filtered set of sources without rescanning the whole catalogue.
+/// `base` is the existing rendered tile; an earlier source owns its opaque pixels.
+pub fn render_tile_composite(
+    active: &[&Source],
+    z: u8,
+    x: u32,
+    y: u32,
+    mode: Resampling,
+    sharpen: bool,
+    base: Option<RgbaImage>,
+) -> Result<Option<RgbaImage>> {
+    let Some(new) = render_tile_active(active, z, x, y, mode, sharpen)? else {
+        return Ok(base);
+    };
+    let Some(mut old) = base else {
+        return Ok(Some(new));
+    };
+    image::imageops::overlay(&mut old, &new, 0, 0);
+    Ok(Some(old))
+}
+
+fn render_tile_active(
+    active: &[&Source],
+    z: u8,
+    x: u32,
+    y: u32,
+    mode: Resampling,
+    sharpen: bool,
+) -> Result<Option<RgbaImage>> {
+    let tb = geo::tile_bounds(z, x, y);
+    let terrain = active
+        .iter()
+        .any(|s| s.elevation == ElevationMode::TerrainRgb);
+    let sharpen = sharpen && !terrain;
     let pad = if sharpen { PAD } else { 0 };
     let size = TILE as usize + 2 * pad;
     let px = (tb[2] - tb[0]) / TILE as f64;
     let origin = (tb[0] - pad as f64 * px, tb[3] + pad as f64 * px);
-    let padded = [
-        origin.0,
-        origin.1 - size as f64 * px,
-        origin.0 + size as f64 * px,
-        origin.1,
-    ];
 
-    let mut active = Vec::new();
-    for s in sources {
-        if geo::bounds_intersect(&s.merc_bounds()?, &padded) {
-            active.push(s);
-        }
-    }
     if active.is_empty() {
         return Ok(None);
     }
@@ -390,7 +512,9 @@ pub fn render_tile(
     let mut grids: HashMap<Crs, Grid> = HashMap::new();
     for crs in active
         .iter()
-        .map(|s| s.tiff.crs)
+        .map(|s| s.tiff().map(|t| t.crs))
+        .collect::<Result<Vec<_>>>()?
+        .into_iter()
         .chain(needs_hk80.then_some(Crs::Hk80))
     {
         if let std::collections::hash_map::Entry::Vacant(e) = grids.entry(crs) {
@@ -402,6 +526,7 @@ pub fn render_tile(
 
     struct Prepared<'a> {
         s: &'a Source,
+        tiff: Arc<GeoTiff>,
         win: Vec<u8>,
         wx0: f64,
         wy0: f64,
@@ -413,20 +538,30 @@ pub fn render_tile(
     }
     let mut prepared = Vec::new();
     for s in active {
-        let g = &grids[&s.tiff.crs];
+        let tiff = s.tiff()?;
+        if s.elevation_only && !tiff.is_elevation() {
+            bail!("{} 不是 Float32 單波段高程 GeoTIFF", s.path.display());
+        }
+        let g = &grids[&tiff.crs];
         let (mut c0, mut r0, mut c1, mut r1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
         for &(wx, wy) in &g.pts {
-            let (c, r) = s.tiff.world_to_pixel(wx, wy);
+            let (c, r) = tiff.world_to_pixel(wx, wy);
             c0 = c0.min(c);
             r0 = r0.min(r);
             c1 = c1.max(c);
             r1 = r1.max(r);
         }
         let scale = ((c1 - c0).max(r1 - r0) / size as f64).max(1e-9);
-        let mode = match mode {
-            Resampling::Auto if scale > 1.0 => Resampling::Average,
-            Resampling::Auto => Resampling::Cubic,
-            m => m,
+        let mode = if s.elevation == ElevationMode::TerrainRgb {
+            // Interpolating encoded RGB bytes can cross base-256 carry boundaries and
+            // produce invalid heights. Elevation averaging happens before encoding.
+            Resampling::Nearest
+        } else {
+            match mode {
+                Resampling::Auto if scale > 1.0 => Resampling::Average,
+                Resampling::Auto => Resampling::Cubic,
+                m => m,
+            }
         };
         // Pre-decimate large reductions; the remaining factor is filtered by the kernel.
         let step = if scale >= 4.0 {
@@ -440,19 +575,19 @@ pub fn render_tile(
             (r0 - margin).floor().max(0.0),
         );
         let (wx1, wy1) = (
-            (c1 + margin).ceil().min(s.tiff.width as f64),
-            (r1 + margin).ceil().min(s.tiff.height as f64),
+            (c1 + margin).ceil().min(tiff.width as f64),
+            (r1 + margin).ceil().min(tiff.height as f64),
         );
         if wx1 <= wx0 || wy1 <= wy0 {
             continue;
         }
         let (w, h) = ((wx1 - wx0) as usize, (wy1 - wy0) as usize);
-        let win = s
-            .tiff
-            .read_window(wx0 as i64, wy0 as i64, w, h, step as usize)?;
+        let win =
+            tiff.read_window_mode(wx0 as i64, wy0 as i64, w, h, step as usize, s.elevation)?;
         let st = step as usize;
         prepared.push(Prepared {
             s,
+            tiff,
             win,
             wx0,
             wy0,
@@ -478,13 +613,13 @@ pub fn render_tile(
                         continue;
                     }
                 }
-                let (wx, wy) = grids[&p.s.tiff.crs].at(u, v);
-                let (c, r) = p.s.tiff.world_to_pixel(wx, wy);
+                let (wx, wy) = grids[&p.tiff.crs].at(u, v);
+                let (c, r) = p.tiff.world_to_pixel(wx, wy);
                 let bp = p.s.border_px as f64;
                 if c < bp
                     || r < bp
-                    || c >= p.s.tiff.width as f64 - bp
-                    || r >= p.s.tiff.height as f64 - bp
+                    || c >= p.tiff.width as f64 - bp
+                    || r >= p.tiff.height as f64 - bp
                 {
                     continue;
                 }
@@ -528,7 +663,7 @@ pub fn encode(img: &RgbaImage, fmt: TileFormat) -> Result<Vec<u8>> {
     match fmt {
         TileFormat::Png => image::codecs::png::PngEncoder::new_with_quality(
             &mut out,
-            image::codecs::png::CompressionType::Best,
+            image::codecs::png::CompressionType::Fast,
             image::codecs::png::FilterType::Adaptive,
         )
         .write_image(
@@ -537,6 +672,21 @@ pub fn encode(img: &RgbaImage, fmt: TileFormat) -> Result<Vec<u8>> {
             img.height(),
             image::ExtendedColorType::Rgba8,
         )?,
+        TileFormat::Jpeg => {
+            let rgb = image::RgbImage::from_fn(img.width(), img.height(), |x, y| {
+                let px = img.get_pixel(x, y).0;
+                let alpha = px[3] as u16;
+                image::Rgb(std::array::from_fn(|i| {
+                    ((px[i] as u16 * alpha + 255 * (255 - alpha)) / 255) as u8
+                }))
+            });
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90).write_image(
+                rgb.as_raw(),
+                rgb.width(),
+                rgb.height(),
+                image::ExtendedColorType::Rgb8,
+            )?;
+        }
         TileFormat::Webp => image::codecs::webp::WebPEncoder::new_lossless(&mut out).encode(
             img.as_raw(),
             img.width(),
@@ -554,6 +704,97 @@ fn tile_path(xyz: &Path, z: u8, x: u32, y: u32, fmt: TileFormat) -> PathBuf {
         .join(format!("{y}.{}", fmt.ext()))
 }
 
+fn same_format(stored: &str, fmt: TileFormat) -> bool {
+    stored.eq_ignore_ascii_case(fmt.ext())
+        || (fmt == TileFormat::Jpeg && stored.eq_ignore_ascii_case("jpeg"))
+}
+
+fn tile_y(name: &str, fmt: &str) -> Option<u32> {
+    let (stem, ext) = name.rsplit_once('.')?;
+    let ok = ext.eq_ignore_ascii_case(fmt)
+        || ((fmt.eq_ignore_ascii_case("jpg") || fmt.eq_ignore_ascii_case("jpeg"))
+            && (ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("jpeg")));
+    ok.then(|| stem.parse().ok()).flatten()
+}
+
+/// Re-encode an existing XYZ pyramid. Skips tiles that are already present.
+pub fn transcode_xyz(
+    src: &Path,
+    dst: &Path,
+    to: TileFormat,
+    workers: usize,
+    ctx: &Ctx,
+) -> Result<u64> {
+    let raw =
+        std::fs::read(src.join("metadata.json")).context("缺少 XYZ metadata.json，請先完成轉磚")?;
+    let mut meta: serde_json::Value = serde_json::from_slice(&raw)?;
+    let from = meta["format"].as_str().unwrap_or("png").to_string();
+    if same_format(&from, to) {
+        bail!("來源已是 {}，無需另存", to.ext());
+    }
+    let mut tiles = Vec::new();
+    for zdir in std::fs::read_dir(src)?.flatten() {
+        let Some(z) = zdir.file_name().to_str().and_then(|s| s.parse::<u8>().ok()) else {
+            continue;
+        };
+        for col in std::fs::read_dir(zdir.path())?.flatten() {
+            let Some(x) = col.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else {
+                continue;
+            };
+            for file in std::fs::read_dir(col.path())?.flatten() {
+                let name = file.file_name().to_string_lossy().into_owned();
+                if let Some(y) = tile_y(&name, &from) {
+                    tiles.push((z, x, y, file.path()));
+                }
+            }
+        }
+    }
+    if tiles.is_empty() {
+        bail!("XYZ 資料夾沒有可轉出的圖磚：{}", src.display());
+    }
+    let n = tiles.len() as u64;
+    let workers = worker_count(workers);
+    ctx.log(&format!("另存 {}：{n} 個圖磚，{workers} workers", to.ext()));
+    let done = AtomicU64::new(0);
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(workers)
+        .build()?;
+    let results: Vec<Result<()>> = pool.install(|| {
+        tiles
+            .par_iter()
+            .map(|&(z, x, y, ref path)| {
+                ctx.check()?;
+                let out = tile_path(dst, z, x, y, to);
+                if out.is_file() {
+                    let d = done.fetch_add(1, Ordering::Relaxed) + 1;
+                    if d % 250 == 0 || d == n {
+                        ctx.progress(d, n);
+                    }
+                    return Ok(());
+                }
+                let img = image::open(path)
+                    .with_context(|| format!("無法讀取圖磚 {}", path.display()))?
+                    .to_rgba8();
+                write_atomic(&out, &encode(&img, to)?)?;
+                let d = done.fetch_add(1, Ordering::Relaxed) + 1;
+                if d % 250 == 0 || d == n {
+                    ctx.progress(d, n);
+                }
+                Ok(())
+            })
+            .collect()
+    });
+    for result in results {
+        result?;
+    }
+    if let Some(obj) = meta.as_object_mut() {
+        obj.insert("format".into(), serde_json::json!(to.ext()));
+    }
+    std::fs::create_dir_all(dst)?;
+    std::fs::write(dst.join("metadata.json"), serde_json::to_vec_pretty(&meta)?)?;
+    Ok(n)
+}
+
 fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     std::fs::create_dir_all(path.parent().unwrap())?;
     let tmp = path.with_extension(format!(
@@ -566,12 +807,39 @@ fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// 2×2 alpha-weighted box reduction of four children into a parent tile.
-fn downsample(children: [Option<RgbaImage>; 4]) -> Option<RgbaImage> {
+/// 2×2 box reduction of four children into a parent tile. Terrain-RGB is decoded
+/// before averaging so byte carry boundaries cannot introduce false elevation jumps.
+fn downsample(children: [Option<RgbaImage>; 4], terrain: bool) -> Option<RgbaImage> {
     if children.iter().all(Option::is_none) {
         return None;
     }
     let half = TILE / 2;
+    if terrain {
+        let mut out = RgbaImage::new(TILE, TILE);
+        for (k, child) in children.iter().enumerate() {
+            let Some(c) = child else { continue };
+            let (ox, oy) = ((k as u32 % 2) * half, (k as u32 / 2) * half);
+            for y in 0..half {
+                for x in 0..half {
+                    let mut sum = 0.0f32;
+                    let mut count = 0u8;
+                    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                        if let Some(z) =
+                            decode_terrain_height(c.get_pixel(2 * x + dx, 2 * y + dy).0)
+                        {
+                            sum += z;
+                            count += 1;
+                        }
+                    }
+                    if count > 0 {
+                        let [r, g, b] = encode_terrain_height(sum / count as f32);
+                        out.put_pixel(ox + x, oy + y, Rgba([r, g, b, 255]));
+                    }
+                }
+            }
+        }
+        return out.pixels().any(|p| p[3] > 0).then_some(out);
+    }
     let mut out: RgbaImage = ImageBuffer::from_pixel(TILE, TILE, Rgba([0, 0, 0, 0]));
     for (k, child) in children.iter().enumerate() {
         let Some(c) = child else { continue };
@@ -608,26 +876,27 @@ fn downsample(children: [Option<RgbaImage>; 4]) -> Option<RgbaImage> {
 pub fn signature(sources: &[Source], opts: &RenderOpts, zmin: u8, zmax: u8) -> String {
     let mut h = Sha256::new();
     for s in sources {
-        let meta = std::fs::metadata(&s.tiff.path).ok();
+        let meta = std::fs::metadata(&s.path).ok();
         h.update(format!(
-            "{}|{:?}|{:?}|{:?}|{}|{:?}\n",
-            s.tiff.path.display(),
+            "{}|{:?}|{:?}|{:?}|{}|{:?}|{:?}\n",
+            s.path.display(),
             meta.as_ref().map(|m| m.len()),
             meta.and_then(|m| m.modified().ok()),
             serde_json::to_string(&s.footprint).unwrap_or_default(),
             s.border_px,
-            serde_json::to_string(&s.cutline).unwrap_or_default()
+            serde_json::to_string(&s.cutline).unwrap_or_default(),
+            s.elevation,
         ));
     }
     h.update(format!(
-        "{:?}|{:?}|{}|{zmin}|{zmax}|v5",
+        "{:?}|{:?}|{}|{zmin}|{zmax}|v7",
         opts.format, opts.resampling, opts.sharpen
     ));
     hex::encode(h.finalize())
 }
 
-/// Render z = `zmax` from sources, then build `zmin..zmax-1` by 2×2 reduction.
-/// Resumable: finished zooms are recorded in build-state.json; finished tiles are skipped.
+/// Render z = `zmax` one GeoTIFF at a time, then build `zmin..zmax-1` by 2×2 reduction.
+/// Resumable only after a complete base zoom; this scheduler cannot safely mix old partial tiles.
 pub fn build_xyz(
     sources: &[Source],
     xyz: &Path,
@@ -673,25 +942,60 @@ pub fn build_xyz(
         };
         std::fs::write(&state_path, serde_json::to_vec_pretty(&state)?)?;
     }
+    let workers = worker_count(opts.workers);
     let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(opts.workers.clamp(1, 16))
+        .num_threads(workers)
         .build()?;
-    let fmt = opts.format;
-    let total = AtomicU64::new(0);
-
-    // Base zoom.
-    let (x0, y0, x1, y1) = geo::tile_range(zmax, &extent).unwrap();
-    let mut written: BTreeSet<(u32, u32)> = BTreeSet::new();
-    if state.completed_zooms.contains(&zmax) {
-        written = existing_tiles(xyz, zmax, fmt);
-        ctx.log(&format!("Z{zmax} 已完成（續做），略過渲染。"));
+    if opts.workers == 0 {
+        if let Some(bytes) = available_memory_bytes() {
+            ctx.log(&format!(
+                "轉磚並行：{workers} workers（CPU 上限 {}；可用 RAM {} MiB，每 worker 預留 256 MiB）",
+                cpu_workers(),
+                bytes >> 20
+            ));
+        } else {
+            ctx.log(&format!(
+                "轉磚並行：{workers} workers（按 CPU；無法讀取可用 RAM）"
+            ));
+        }
     } else {
-        let coords: Vec<(u32, u32)> = (y0..=y1)
-            .flat_map(|y| (x0..=x1).map(move |x| (x, y)))
-            .collect();
+        ctx.log(&format!("轉磚並行：{workers} workers（手動設定）"));
+    }
+    let fmt = opts.format;
+    let terrain = sources
+        .iter()
+        .any(|s| s.elevation == ElevationMode::TerrainRgb);
+
+    // Base zoom: only generate the tile range of the current source. Earlier sources
+    // own overlapping opaque pixels; later sources are composited underneath them.
+    let mut written = if state.completed_zooms.contains(&zmax) {
+        let existing = existing_tiles(xyz, zmax, fmt);
+        ctx.log(&format!("Z{zmax} 已完成（續做），略過渲染。"));
+        existing
+    } else {
+        let mut source_jobs = Vec::new();
+        let mut total = 0u64;
+        for (i, source) in sources.iter().enumerate() {
+            let b = source.merc_bounds()?;
+            if b[0] >= b[2] || b[1] >= b[3] {
+                continue;
+            }
+            let Some(range) = geo::tile_range(zmax, &b) else {
+                continue;
+            };
+            let n = (range.2 - range.0 + 1) as u64 * (range.3 - range.1 + 1) as u64;
+            total += n;
+            source_jobs.push((i, source, range, n));
+        }
+        if total > opts.max_candidates {
+            bail!(
+                "Z{zmax} 圖幅／圖磚交集 {total} 超過上限 {}；請縮小範圍或降低最大 Zoom",
+                opts.max_candidates
+            );
+        }
         ctx.log(&format!(
-            "Z{zmax}：從原圖渲染 {} 個候選圖磚（{}，{}）…",
-            coords.len(),
+            "Z{zmax}：逐幅渲染 {} 個 GeoTIFF（{}，{}）…",
+            source_jobs.len(),
             opts.resampling.as_str(),
             if opts.sharpen {
                 "light 銳化"
@@ -699,43 +1003,67 @@ pub fn build_xyz(
                 "不銳化"
             }
         ));
-        let done = AtomicU64::new(0);
-        let n = coords.len() as u64;
-        let results: Vec<Result<Option<(u32, u32)>>> = pool.install(|| {
-            coords
-                .par_iter()
-                .map(|&(x, y)| {
-                    ctx.check()?;
-                    let path = tile_path(xyz, zmax, x, y, fmt);
-                    let r = if path.exists() {
-                        Some((x, y))
-                    } else {
-                        match render_tile(sources, zmax, x, y, opts.resampling, opts.sharpen)? {
-                            Some(img) => {
-                                write_atomic(&path, &encode(&img, fmt)?)?;
-                                total.fetch_add(1, Ordering::Relaxed);
-                                Some((x, y))
-                            }
-                            None => None,
+        ctx.progress(0, total);
+        let mut offset = 0u64;
+        for (job, source, range, n) in source_jobs {
+            ctx.check()?;
+            ctx.log(&format!(
+                "Z{zmax}：第 {job}/{} 幅 {}（{n} 個候選圖磚）",
+                sources.len(),
+                source.label
+            ));
+            let (x0, y0, x1, y1) = range;
+            let coords: Vec<(u32, u32)> = (y0..=y1)
+                .flat_map(|y| (x0..=x1).map(move |x| (x, y)))
+                .collect();
+            let done = AtomicU64::new(0);
+            let results: Vec<Result<()>> = pool.install(|| {
+                coords
+                    .par_iter()
+                    .map(|&(x, y)| {
+                        ctx.check()?;
+                        let path = tile_path(xyz, zmax, x, y, fmt);
+                        let base = if path.is_file() {
+                            Some(
+                                image::open(&path)
+                                    .with_context(|| format!("無法讀取圖磚 {}", path.display()))?
+                                    .to_rgba8(),
+                            )
+                        } else {
+                            None
+                        };
+                        let active = [source];
+                        if let Some(img) = render_tile_composite(
+                            &active,
+                            zmax,
+                            x,
+                            y,
+                            opts.resampling,
+                            opts.sharpen,
+                            base,
+                        )? {
+                            write_atomic(&path, &encode(&img, fmt)?)?;
                         }
-                    };
-                    let d = done.fetch_add(1, Ordering::Relaxed) + 1;
-                    ctx.progress(d, n);
-                    if d % 2000 == 0 {
-                        ctx.log(&format!("Z{zmax} {d}/{n}"));
-                    }
-                    Ok(r)
-                })
-                .collect()
-        });
-        for r in results {
-            if let Some(t) = r? {
-                written.insert(t);
+                        let d = done.fetch_add(1, Ordering::Relaxed) + 1;
+                        if d % 250 == 0 || d == n {
+                            ctx.progress(offset + d, total);
+                        }
+                        Ok(())
+                    })
+                    .collect()
+            });
+            for result in results {
+                result?;
+            }
+            offset += n;
+            if let Some(tiff) = source.tiff.get() {
+                tiff.release_resources();
             }
         }
         state.completed_zooms.push(zmax);
         std::fs::write(&state_path, serde_json::to_vec_pretty(&state)?)?;
-    }
+        existing_tiles(xyz, zmax, fmt)
+    };
     let mut count = written.len() as u64;
     ctx.log(&format!("Z{zmax}：{} 個圖磚", written.len()));
 
@@ -759,25 +1087,29 @@ pub fn build_xyz(
                             .ok()
                             .map(|i| i.to_rgba8())
                     });
+                    let r = if let Some(img) = downsample(kids, terrain) {
+                        let path = tile_path(xyz, z, x, y, fmt);
+                        write_atomic(&path, &encode(&img, fmt)?)?;
+                        Some((x, y))
+                    } else {
+                        None
+                    };
                     let d = done.fetch_add(1, Ordering::Relaxed) + 1;
-                    ctx.progress(d, n);
-                    match downsample(kids) {
-                        Some(img) => {
-                            let path = tile_path(xyz, z, x, y, fmt);
-                            write_atomic(&path, &encode(&img, fmt)?)?;
-                            Ok(Some((x, y)))
-                        }
-                        None => Ok(None),
+                    if d % 250 == 0 || d == n {
+                        ctx.progress(d, n);
                     }
+                    Ok(r)
                 })
                 .collect()
         });
-        written = BTreeSet::new();
-        for r in results {
-            if let Some(t) = r? {
-                written.insert(t);
-            }
-        }
+        written = results
+            .into_iter()
+            .try_fold(BTreeSet::new(), |mut found, r| {
+                if let Some(tile) = r? {
+                    found.insert(tile);
+                }
+                Ok::<_, anyhow::Error>(found)
+            })?;
         count += written.len() as u64;
         ctx.log(&format!(
             "Z{z}：{} 個圖磚（由 Z{} 縮減）",
@@ -795,6 +1127,7 @@ pub fn build_xyz(
         "scheme": "xyz", "crs": "EPSG:3857", "format": fmt.ext(), "tileSize": 256,
         "minzoom": zmin, "maxzoom": zmax, "attribution": crate::ATTRIBUTION,
         "tiles": count, "resampling": opts.resampling.as_str(), "sharpen": if opts.sharpen { "light" } else { "none" },
+        "encoding": if terrain { "mapbox" } else { "" },
         "bounds": [w, s, e, n], "generator": concat!("hkgeotiles-tool ", env!("CARGO_PKG_VERSION")),
     });
     std::fs::write(xyz.join("metadata.json"), serde_json::to_vec_pretty(&meta)?)?;
@@ -881,6 +1214,9 @@ mod tests {
         let out = dir.path().join("xyz");
         let r = build_xyz(&sources, &out, &opts, 14, 16, &ctx).unwrap();
         assert!(r.tiles >= 3);
+        for source in &sources {
+            assert_eq!(source.tiff().unwrap().retained_resources_for_test(), (0, 0));
+        }
         let (lon, lat) = geo::hk80_to_lonlat(833300.0, 816900.0).unwrap();
         let (mx, my) = geo::lonlat_to_merc(lon, lat);
         let (x, y, _, _) = geo::tile_range(16, &[mx, my, mx + 1.0, my + 1.0]).unwrap();
@@ -897,6 +1233,78 @@ mod tests {
         let r2 = build_xyz(&sources, &out, &opts, 14, 16, &ctx).unwrap();
         assert_eq!(r.tiles, r2.tiles);
         assert!(out.join("metadata.json").exists());
+    }
+
+    #[test]
+    fn terrain_downsample_averages_heights_not_encoded_bytes() {
+        let z = [-0.1f32, 0.0, 0.1, 0.2];
+        let child = RgbaImage::from_fn(TILE, TILE, |x, y| {
+            let [r, g, b] = encode_terrain_height(z[((y % 2) * 2 + x % 2) as usize]);
+            Rgba([r, g, b, 255])
+        });
+        let parent = downsample([Some(child), None, None, None], true).unwrap();
+        let decoded = decode_terrain_height(parent.get_pixel(0, 0).0).unwrap();
+        assert!((decoded - 0.05).abs() < 0.051, "{decoded}");
+    }
+
+    #[test]
+    fn worker_count_limits_explicit_values_and_auto_uses_memory() {
+        assert_eq!(worker_count(2048), 2048);
+        assert_eq!(worker_count(5000), 2048);
+        assert_eq!(automatic_worker_count(2 * 1024 << 20, 10), 8);
+        assert_eq!(automatic_worker_count(1024 << 20, 4), 4);
+        assert_eq!(automatic_worker_count(16 * 1024 << 20, 128), 64);
+        assert_eq!(automatic_worker_count(2048 * 1024 << 20, 4096), 2048);
+        assert_eq!(automatic_worker_count(0, 10), 1);
+    }
+
+    #[test]
+    fn encodes_all_supported_tile_formats() {
+        let image = RgbaImage::from_pixel(2, 2, Rgba([20, 40, 60, 255]));
+        let png = encode(&image, TileFormat::Png).unwrap();
+        let jpeg = encode(&image, TileFormat::Jpeg).unwrap();
+        let webp = encode(&image, TileFormat::Webp).unwrap();
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        assert_eq!(&jpeg[..2], &[0xff, 0xd8]);
+        assert_eq!(&webp[..4], b"RIFF");
+        assert_eq!(&webp[8..12], b"WEBP");
+    }
+
+    #[test]
+    fn transcodes_png_pyramid_to_jpeg_and_webp() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("png/xyz");
+        let tile = src.join("1/0");
+        std::fs::create_dir_all(&tile).unwrap();
+        let image = RgbaImage::from_pixel(2, 2, Rgba([10, 20, 30, 128]));
+        std::fs::write(tile.join("0.png"), encode(&image, TileFormat::Png).unwrap()).unwrap();
+        std::fs::write(
+            src.join("metadata.json"),
+            br#"{"format":"png","minzoom":1,"maxzoom":1}"#,
+        )
+        .unwrap();
+        let ctx = crate::jobs::Ctx::detached();
+        let jpeg = dir.path().join("jpeg/xyz");
+        let webp = dir.path().join("webp/xyz");
+        assert_eq!(
+            transcode_xyz(&src, &jpeg, TileFormat::Jpeg, 1, &ctx).unwrap(),
+            1
+        );
+        assert_eq!(
+            transcode_xyz(&src, &webp, TileFormat::Webp, 1, &ctx).unwrap(),
+            1
+        );
+        let jpg = std::fs::read(jpeg.join("1/0/0.jpg")).unwrap();
+        let web = std::fs::read(webp.join("1/0/0.webp")).unwrap();
+        assert_eq!(&jpg[..2], &[0xff, 0xd8]);
+        assert_eq!(&web[..4], b"RIFF");
+        let meta: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(jpeg.join("metadata.json")).unwrap()).unwrap();
+        assert_eq!(meta["format"], "jpg");
+        assert_eq!(
+            transcode_xyz(&src, &jpeg, TileFormat::Jpeg, 1, &ctx).unwrap(),
+            1
+        );
     }
 
     #[test]

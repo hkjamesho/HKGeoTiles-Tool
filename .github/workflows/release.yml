@@ -1,0 +1,127 @@
+name: Release installers
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    name: macOS app (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+          - os: macos-13
+            arch: x86_64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - name: Create unsigned macOS application
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          app="dist/HKGeotiles Tool.app"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          cp target/release/hkgeotiles "$app/Contents/MacOS/hkgeotiles"
+          cp packaging/macos/Info.plist "$app/Contents/Info.plist"
+          cp README.md "$app/Contents/Resources/README.md"
+          plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
+          plutil -replace CFBundleVersion -string "$version" "$app/Contents/Info.plist"
+          chmod +x "$app/Contents/MacOS/hkgeotiles"
+          codesign --force --deep --sign - "$app"
+          codesign --verify --verbose "$app"
+          "$app/Contents/MacOS/hkgeotiles" --version
+          ditto -c -k --keepParent "$app" "dist/HKGeotiles-Tool-v${version}-macos-${{ matrix.arch }}.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HKGeotiles-v${{ github.ref_name }}-macos-${{ matrix.arch }}
+          path: dist/*.zip
+
+  windows:
+    name: Windows MSI (x86_64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - name: Build unsigned per-user MSI
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          dotnet tool install --global wix --version 4.0.5
+          wix build packaging/windows/HKGeotiles.wxs -d Version=$version -d BinaryPath=target/release/hkgeotiles.exe -o "dist/HKGeotiles-Tool-v$version-windows-x86_64.msi"
+      - name: Check executable and installer
+        shell: pwsh
+        run: |
+          & target/release/hkgeotiles.exe --version
+          $msi = Get-Item dist/*.msi
+          $signature = Get-AuthenticodeSignature $msi.FullName
+          "MSI: $($msi.Name); signature status: $($signature.Status)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HKGeotiles-v${{ github.ref_name }}-windows-x86_64
+          path: dist/*.msi
+
+  linux:
+    name: Linux executable and AppImage (x86_64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - name: Create executable archive and AppImage
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          mkdir -p dist/linux dist/AppDir/usr/bin
+          cp target/release/hkgeotiles dist/linux/
+          cp README.md dist/linux/
+          tar -C dist/linux -czf "dist/HKGeotiles-Tool-v${version}-linux-x86_64.tar.gz" hkgeotiles README.md
+          cp target/release/hkgeotiles dist/AppDir/usr/bin/
+          cp packaging/linux/hkgeotiles.desktop dist/AppDir/
+          cp packaging/linux/AppRun dist/AppDir/
+          cp ui/favicon.svg dist/AppDir/hkgeotiles.svg
+          chmod +x dist/AppDir/AppRun
+          curl -fL --retry 3 -o /tmp/appimagetool "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+          chmod +x /tmp/appimagetool
+          ARCH=x86_64 /tmp/appimagetool --no-appstream dist/AppDir "dist/HKGeotiles-Tool-v${version}-linux-x86_64.AppImage"
+          "dist/HKGeotiles-Tool-v${version}-linux-x86_64.AppImage" --appimage-extract-and-run --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HKGeotiles-v${{ github.ref_name }}-linux-x86_64
+          path: |
+            dist/*.AppImage
+            dist/*.tar.gz
+
+  release:
+    name: Publish GitHub release
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [macos, windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release/*

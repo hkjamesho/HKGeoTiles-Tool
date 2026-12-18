@@ -76,6 +76,10 @@ pub struct Config {
     pub dl_workers: usize,
     pub tile_workers: usize,
     pub tile_format: TileFormat,
+    /// Also write JPEG tiles from the rendered pyramid, without a second warp.
+    pub export_jpeg: bool,
+    /// Also write lossless WebP tiles from the rendered pyramid, without a second warp.
+    pub export_webp: bool,
     pub resampling: Resampling,
     pub sharpen: String,
     pub hk80: bool,
@@ -92,6 +96,8 @@ pub struct Config {
     pub variant: String,
     pub bbox: Value,
     pub limit: usize,
+    /// Sheet names chosen on the index map. Empty keeps the live bbox/limit query.
+    pub dop_sheets: String,
     // Orthophoto
     pub ortho_products: Vec<String>,
     pub ortho_limit: usize,
@@ -131,6 +137,12 @@ pub struct Config {
     pub historical_ids: Vec<String>,
     pub historical_convert: bool,
     pub historical_layout: String,
+    // CEDD airborne LiDAR DSM / DTM
+    pub lidar_products: Vec<String>,
+    pub lidar_limit: usize,
+    pub lidar_sheets: String,
+    pub lidar_bbox: Value,
+    pub lidar_style: String,
     // Local
     pub local_paths: Vec<String>,
     pub local_layout: String,
@@ -149,8 +161,10 @@ impl Default for Config {
             mbtiles: true,
             mbtiles_name: d_name(),
             dl_workers: 4,
-            tile_workers: 4,
+            tile_workers: 0,
             tile_format: TileFormat::Png,
+            export_jpeg: false,
+            export_webp: false,
             resampling: Resampling::Auto,
             sharpen: d_light(),
             hk80: true,
@@ -166,6 +180,7 @@ impl Default for Config {
             variant: d_p(),
             bbox: Value::Null,
             limit: 1,
+            dop_sheets: String::new(),
             ortho_products: vec!["DOP5000".into()],
             ortho_limit: 1,
             ortho_sheets: String::new(),
@@ -201,6 +216,11 @@ impl Default for Config {
             historical_ids: vec![],
             historical_convert: false,
             historical_layout: "separate".into(),
+            lidar_products: vec!["DSM_2020".into()],
+            lidar_limit: 2,
+            lidar_sheets: String::new(),
+            lidar_bbox: Value::Null,
+            lidar_style: "hillshade".into(),
             local_paths: vec![],
             local_layout: "auto".into(),
             dop_unknown_variant: "separate".into(),
@@ -230,12 +250,32 @@ impl Config {
         if self.survey_border_px > 512 || self.old600_border_px > 512 {
             bail!("去邊像素須為 0–512");
         }
+        if !matches!(self.lidar_style.as_str(), "hillshade" | "terrain-rgb") {
+            bail!("LiDAR 輸出樣式須為 hillshade 或 terrain-rgb");
+        }
+        if self.source == "lidar"
+            && self.lidar_style == "terrain-rgb"
+            && (self.tile_format != TileFormat::Png || self.export_jpeg || self.export_webp)
+        {
+            bail!("Terrain-RGB 必須使用 PNG，請關閉 JPEG／WebP 另存，以免破壞高程數值");
+        }
         mbtiles::validate_output_name(&self.mbtiles_name)?;
         Ok(())
     }
     fn sharpen(&self) -> bool {
         self.sharpen == "light"
     }
+    pub fn extra_formats(&self) -> Vec<TileFormat> {
+        let mut out = Vec::new();
+        if self.export_jpeg && self.tile_format != TileFormat::Jpeg {
+            out.push(TileFormat::Jpeg);
+        }
+        if self.export_webp && self.tile_format != TileFormat::Webp {
+            out.push(TileFormat::Webp);
+        }
+        out
+    }
+
     pub fn render_opts(&self) -> RenderOpts {
         RenderOpts {
             zmin: self.zmin,
@@ -243,7 +283,7 @@ impl Config {
             format: self.tile_format,
             resampling: self.resampling,
             sharpen: self.sharpen(),
-            workers: self.tile_workers.clamp(1, 16),
+            workers: self.tile_workers,
             max_candidates: self.max_candidates,
         }
     }
@@ -418,6 +458,7 @@ pub fn plans(c: &Config, ctx: Option<&Ctx>) -> Result<Vec<Group>> {
         "survey" => plan_survey(c),
         "old600" => plan_old600(c),
         "historical" => plan_historical(c),
+        "lidar" => plan_lidar(c, ctx),
         "local" => plan_local(c),
         s => bail!("未知圖源模式：{s}"),
     }
@@ -431,25 +472,98 @@ pub const DOP_DATASETS: [(&str, &str); 3] = [
     ("1982", "landsd_rcd_1631602354652_89898"),
 ];
 
+#[derive(Clone)]
+struct DopSheet {
+    sheet: String,
+    bounds: Bounds,
+    ring_ll: Vec<[f64; 2]>,
+}
+
+fn dop_indexes() -> &'static BTreeMap<&'static str, Vec<DopSheet>> {
+    static INDEX: OnceLock<BTreeMap<&'static str, Vec<DopSheet>>> = OnceLock::new();
+    INDEX.get_or_init(|| {
+        let mut out = BTreeMap::new();
+        for (year, _) in DOP_DATASETS {
+            let bytes = asset(&format!("dop1000/{year}.json")).expect("bundled DOP1000 index");
+            let doc: Value = serde_json::from_slice(&bytes).expect("DOP1000 index JSON");
+            let mut rows = Vec::new();
+            for row in doc["sheets"].as_array().expect("DOP1000 sheets") {
+                let a = row.as_array().expect("DOP1000 sheet");
+                let bounds = [
+                    a[1].as_f64().expect("east"),
+                    a[2].as_f64().expect("north"),
+                    a[3].as_f64().expect("east"),
+                    a[4].as_f64().expect("north"),
+                ];
+                rows.push(DopSheet {
+                    sheet: a[0].as_str().expect("sheet").to_string(),
+                    ring_ll: Footprint::rect(bounds)
+                        .to_lonlat_ring()
+                        .expect("DOP1000 sheet ring"),
+                    bounds,
+                });
+            }
+            out.insert(year, rows);
+        }
+        out
+    })
+}
+
+fn dop_service(year: &str, variant: &str) -> Result<(String, &'static str)> {
+    let ds = DOP_DATASETS
+        .iter()
+        .find(|d| d.0 == year)
+        .ok_or_else(|| anyhow!("支援年份為 1963、1976、1982"))?
+        .1;
+    let field = match variant {
+        "P" => "DOWNLOAD_LINK_PLAIN_IMAGE_VERSION",
+        "G" => "DOWNLOAD_LINK_GRID_VERSION",
+        _ => bail!("版本須為 P（無格網）或 G（格網）"),
+    };
+    Ok((
+        format!(
+            "https://portal.csdi.gov.hk/server/rest/services/common/{ds}/FeatureServer/0/query"
+        ),
+        field,
+    ))
+}
+
+fn dop_collect_links(
+    url: &str,
+    field: &str,
+    base: &[(&str, String)],
+    ids: &str,
+) -> Result<BTreeMap<String, String>> {
+    let mut p = base.to_vec();
+    p.push(("objectIds", ids.to_string()));
+    p.push(("outFields", format!("SHEETNO,{field}")));
+    let d = net::get_json(url, &p)?;
+    let mut seen = BTreeMap::new();
+    for f in d["features"].as_array().cloned().unwrap_or_default() {
+        let sheet = f["attributes"]["SHEETNO"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        let u = f["attributes"][field].as_str().unwrap_or("").to_string();
+        net::safe_sheet(&sheet)?;
+        if !u.starts_with("https://") {
+            bail!("下載來源必須使用 HTTPS");
+        }
+        if seen.get(&sheet).is_some_and(|x| x != &u) {
+            bail!("圖幅名稱衝突：{sheet}");
+        }
+        seen.insert(sheet, u);
+    }
+    Ok(seen)
+}
+
 pub fn dop_query(
     year: &str,
     variant: &str,
     bbox: Option<Bounds>,
     lim: usize,
 ) -> Result<Vec<(String, String)>> {
-    let ds = DOP_DATASETS
-        .iter()
-        .find(|d| d.0 == year)
-        .ok_or_else(|| anyhow!("支援年份為 1963、1976、1982"))?
-        .1;
-    let url = format!(
-        "https://portal.csdi.gov.hk/server/rest/services/common/{ds}/FeatureServer/0/query"
-    );
-    let field = if variant == "P" {
-        "DOWNLOAD_LINK_PLAIN_IMAGE_VERSION"
-    } else {
-        "DOWNLOAD_LINK_GRID_VERSION"
-    };
+    let (url, field) = dop_service(year, variant)?;
     let mut base: Vec<(&str, String)> = vec![
         ("f", "json".into()),
         ("where", "1=1".into()),
@@ -472,31 +586,16 @@ pub fn dop_query(
     let ids = limit(ids, lim);
     let mut seen: BTreeMap<String, String> = BTreeMap::new();
     for chunk in ids.chunks(200) {
-        let mut p = base.clone();
-        p.push((
-            "objectIds",
-            chunk
-                .iter()
-                .map(|i| i.to_string())
-                .collect::<Vec<_>>()
-                .join(","),
-        ));
-        p.push(("outFields", format!("SHEETNO,{field}")));
-        let d = net::get_json(&url, &p)?;
-        let fs = d["features"].as_array().cloned().unwrap_or_default();
-        if fs.len() != chunk.len() {
+        let listed = chunk
+            .iter()
+            .map(|i| i.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let got = dop_collect_links(&url, field, &base, &listed)?;
+        if got.len() != chunk.len() {
             bail!("官方索引不完整，請重試");
         }
-        for f in fs {
-            let sheet = f["attributes"]["SHEETNO"]
-                .as_str()
-                .unwrap_or("")
-                .to_string();
-            let u = f["attributes"][field].as_str().unwrap_or("").to_string();
-            net::safe_sheet(&sheet)?;
-            if !u.starts_with("https://") {
-                bail!("下載來源必須使用 HTTPS");
-            }
+        for (sheet, u) in got {
             if seen.get(&sheet).is_some_and(|x| x != &u) {
                 bail!("圖幅名稱衝突：{sheet}");
             }
@@ -509,6 +608,76 @@ pub fn dop_query(
     Ok(seen.into_iter().collect())
 }
 
+fn dop_links(year: &str, variant: &str, sheets: &[String]) -> Result<Vec<(String, String)>> {
+    let (url, field) = dop_service(year, variant)?;
+    let base = [("f", "json".into()), ("returnGeometry", "false".into())];
+    let mut found = BTreeMap::new();
+    for chunk in sheets.chunks(80) {
+        for sheet in chunk {
+            net::safe_sheet(sheet)?;
+        }
+        let listed = chunk
+            .iter()
+            .map(|s| format!("'{s}'"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut p = base.to_vec();
+        p.push(("where", format!("SHEETNO IN ({listed})")));
+        p.push(("outFields", format!("SHEETNO,{field}")));
+        let d = net::get_json(&url, &p)?;
+        for f in d["features"].as_array().cloned().unwrap_or_default() {
+            let sheet = f["attributes"]["SHEETNO"]
+                .as_str()
+                .unwrap_or("")
+                .to_string();
+            let u = f["attributes"][field].as_str().unwrap_or("").to_string();
+            net::safe_sheet(&sheet)?;
+            if !u.starts_with("https://") {
+                bail!("下載來源必須使用 HTTPS");
+            }
+            found.insert(sheet, u);
+        }
+    }
+    let mut out = Vec::new();
+    for sheet in sheets {
+        let url = found
+            .get(sheet)
+            .ok_or_else(|| anyhow!("官方索引沒有圖幅 {sheet}"))?;
+        out.push((sheet.clone(), url.clone()));
+    }
+    Ok(out)
+}
+
+fn dop_entry(year: &str, sheet: String, url: String, index: &BTreeMap<&str, &DopSheet>) -> Entry {
+    let known = index.get(sheet.as_str());
+    Entry {
+        item: Item {
+            id: sheet.clone(),
+            sheet,
+            url,
+            cache: None,
+        },
+        footprint: known.map(|s| Footprint::rect(s.bounds)),
+        ring: known.map(|s| s.ring_ll.clone()),
+        year: year.to_string(),
+        date: String::new(),
+        catalog: "dop1000".into(),
+        local: None,
+    }
+}
+
+fn dop_layer_name(c: &Config, year: &str) -> Result<String> {
+    let series = format!("DOP1000-{year}{}", c.variant);
+    if c.mbtiles_name == "Map"
+        || c.mbtiles_name
+            .eq_ignore_ascii_case(&format!("DOP1000-{year}"))
+    {
+        Ok(series)
+    } else {
+        c.custom(&series)
+    }
+}
+
 fn plan_dop(c: &Config, ctx: Option<&Ctx>) -> Result<Vec<Group>> {
     if c.years.is_empty() {
         bail!("請選擇至少一個 DOP1000 年份");
@@ -517,18 +686,58 @@ fn plan_dop(c: &Config, ctx: Option<&Ctx>) -> Result<Vec<Group>> {
         bail!("版本須為 P（無格網）或 G（格網）");
     }
     let bbox = geo::parse_bbox(&c.bbox)?;
+    let wanted = split_sheets(&c.dop_sheets);
+    let indexes = dop_indexes();
+    if !wanted.is_empty() {
+        let known: BTreeSet<String> = c
+            .years
+            .iter()
+            .filter_map(|y| indexes.get(y.as_str()))
+            .flat_map(|rows| rows.iter().map(|s| s.sheet.to_uppercase()))
+            .collect();
+        let unknown: Vec<_> = wanted.difference(&known).cloned().collect();
+        if !unknown.is_empty() {
+            bail!("索引內沒有圖幅：{}", unknown.join(", "));
+        }
+    }
     let mut out = vec![];
     for y in &c.years {
-        if let Some(ctx) = ctx {
-            ctx.log(&format!("查詢 CSDI DOP1000 {y}{} 索引…", c.variant));
-        }
-        let rows = dop_query(y, &c.variant, bbox, c.limit)?;
-        let series = format!("DOP1000-{y}{}", c.variant);
-        let name = if c.mbtiles_name == "Map" {
-            series.clone()
+        let index = indexes
+            .get(y.as_str())
+            .ok_or_else(|| anyhow!("支援年份為 1963、1976、1982"))?;
+        let by_name: BTreeMap<&str, &DopSheet> =
+            index.iter().map(|s| (s.sheet.as_str(), s)).collect();
+        let rows = if wanted.is_empty() {
+            if let Some(ctx) = ctx {
+                ctx.log(&format!("查詢 CSDI DOP1000 {y}{} 索引…", c.variant));
+            }
+            dop_query(y, &c.variant, bbox, c.limit)?
         } else {
-            c.custom(&series)?
+            let mut selected: Vec<&DopSheet> = index
+                .iter()
+                .filter(|s| wanted.contains(&s.sheet.to_uppercase()))
+                .filter(|s| bbox.is_none_or(|b| geo::ring_intersects_bbox(&s.ring_ll, &b)))
+                .collect();
+            selected.sort_by(|a, b| a.sheet.cmp(&b.sheet));
+            let selected = limit(selected, c.limit);
+            if selected.is_empty() {
+                continue;
+            }
+            if let Some(ctx) = ctx {
+                ctx.log(&format!(
+                    "查詢 CSDI DOP1000 {y}{} 已選 {} 幅…",
+                    c.variant,
+                    selected.len()
+                ));
+            }
+            dop_links(
+                y,
+                &c.variant,
+                &selected.iter().map(|s| s.sheet.clone()).collect::<Vec<_>>(),
+            )?
         };
+        let series = format!("DOP1000-{y}{}", c.variant);
+        let name = dop_layer_name(c, y)?;
         let folder = c.work_dir().join(&series);
         let key = digest(&rows)[..20].to_string();
         let mut g = Group::new(
@@ -539,22 +748,12 @@ fn plan_dop(c: &Config, ctx: Option<&Ctx>) -> Result<Vec<Group>> {
         );
         g.entries = rows
             .into_iter()
-            .map(|(sheet, url)| Entry {
-                item: Item {
-                    id: sheet.clone(),
-                    sheet,
-                    url,
-                    cache: None,
-                },
-                footprint: None,
-                ring: None,
-                year: y.clone(),
-                date: String::new(),
-                catalog: "dop1000".into(),
-                local: None,
-            })
+            .map(|(sheet, url)| dop_entry(y, sheet, url, &by_name))
             .collect();
         out.push(g);
+    }
+    if out.is_empty() {
+        bail!("所選範圍沒有圖幅");
     }
     Ok(out)
 }
@@ -713,6 +912,95 @@ fn entry_from(r: IndexRow, cache: Option<String>) -> Entry {
         catalog: r.catalog,
         local: None,
     }
+}
+
+// ----- CEDD airborne LiDAR (WFS footprints + bulk elevation GeoTIFFs) -------------------------
+
+fn lidar_index_rows(product: &str) -> Result<Vec<IndexRow>> {
+    let year = product
+        .split_once('_')
+        .map(|(_, year)| year.to_string())
+        .unwrap_or_default();
+    Ok(crate::lidar::rows(product)?
+        .iter()
+        .map(|r| IndexRow {
+            oid: r.oid,
+            sheet: r.sheet.clone(),
+            url: r.url.clone(),
+            year: year.clone(),
+            date: String::new(),
+            edition: 0,
+            ring_ll: r.ring_ll.clone(),
+            footprint: Some(r.footprint.clone()),
+            catalog: r.product.clone(),
+            variant: String::new(),
+        })
+        .collect())
+}
+
+fn plan_lidar(c: &Config, ctx: Option<&Ctx>) -> Result<Vec<Group>> {
+    if c.lidar_products.is_empty() {
+        bail!("請選擇至少一個 DSM／DTM 產品");
+    }
+    let style = if c.lidar_style == "terrain-rgb" {
+        "TerrainRGB"
+    } else {
+        "Hillshade"
+    };
+    let mut out = vec![];
+    for product in &c.lidar_products {
+        if let Some(ctx) = ctx {
+            ctx.log(&format!("查詢 CEDD LiDAR {product} WFS 圖幅索引…"));
+        }
+        let mut rows = filter_rows(lidar_index_rows(product)?, &c.lidar_sheets, &c.lidar_bbox)?;
+        rows.sort_by(|a, b| (&a.sheet, a.oid).cmp(&(&b.sheet, b.oid)));
+        let rows = limit(rows, c.lidar_limit);
+        if rows.is_empty() {
+            continue;
+        }
+        let label = format!("LiDAR-{product}-{style}");
+        let name = if c.mbtiles_name == "Map" {
+            label.clone()
+        } else {
+            c.custom(&label)?
+        };
+        let key = digest(
+            &rows
+                .iter()
+                .map(|r| (&r.sheet, &r.url, r.oid))
+                .collect::<Vec<_>>(),
+        )[..20]
+            .to_string();
+        let base = c.work_dir().join("LiDAR").join(product);
+        let mut g = Group::new(
+            name,
+            key.clone(),
+            base.join("Cache"),
+            base.join(style).join(format!("Selection-{key}")),
+        );
+        g.note = format!(
+            "CEDD {product}；HK80 EPSG:2326；香港主水平基準米；WFS 只提供圖幅索引，ZIP 內為高程 GeoTIFF"
+        );
+        g.extra_meta = vec![
+            (
+                "attribution".into(),
+                "Civil Engineering and Development Department, HKSAR Government (CSDI)".into(),
+            ),
+            ("hk_geotiles_lidar_product".into(), product.clone()),
+            ("hk_geotiles_elevation".into(), c.lidar_style.clone()),
+            ("vertical_datum".into(), "Hong Kong Principal Datum".into()),
+            ("vertical_units".into(), "metre".into()),
+        ];
+        if c.lidar_style == "terrain-rgb" {
+            g.extra_meta.push(("encoding".into(), "mapbox".into()));
+        }
+        g.entries = rows.into_iter().map(|r| entry_from(r, None)).collect();
+        out.push(g);
+    }
+    if out.is_empty() {
+        bail!("所選範圍沒有 LiDAR 圖幅");
+    }
+    Ok(out)
 }
 
 // ----- iB topographic maps -------------------------------------------------------------------
@@ -891,6 +1179,7 @@ pub struct Invalid {
 pub struct Catalog {
     pub rows: Vec<IndexRow>,
     pub invalid: Vec<Invalid>,
+    #[allow(dead_code)]
     pub retrieved: String,
 }
 
@@ -983,6 +1272,25 @@ fn normalize_survey(f: &Value, s: &CatalogSpec) -> Result<IndexRow> {
     })
 }
 
+/// A local index that is still an iCloud placeholder must not be read: `read`
+/// waits for the download and the year list never appears. Use the bundled copy.
+fn local_index_ready(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        const SF_DATALESS: u32 = 0x40000000;
+        if let Ok(meta) = path.metadata() {
+            use std::os::macos::fs::MetadataExt;
+            if meta.st_flags() & SF_DATALESS != 0 {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 pub fn catalog(key: &str, work: Option<&Path>) -> Result<Arc<Catalog>> {
     static CACHE: OnceLock<
         parking_lot::Mutex<HashMap<String, (Option<std::time::SystemTime>, Arc<Catalog>)>>,
@@ -990,7 +1298,7 @@ pub fn catalog(key: &str, work: Option<&Path>) -> Result<Arc<Catalog>> {
     let s = spec(key)?;
     let local = work
         .map(|w| w.join("SurveyIndex").join(format!("{}.json.gz", s.storage)))
-        .filter(|p| p.is_file() && s.key != "t600-supplied");
+        .filter(|p| local_index_ready(p) && s.key != "t600-supplied");
     let mtime = local
         .as_ref()
         .and_then(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
@@ -1512,6 +1820,8 @@ fn plan_historical(c: &Config) -> Result<Vec<Group>> {
 
 // ----- Local GeoTIFFs ---------------------------------------------------------------------
 
+pub const MAX_LOCAL_TIFFS: usize = 5000;
+
 pub fn local_paths(inputs: &[String]) -> Result<Vec<PathBuf>> {
     let mut out = BTreeSet::new();
     for i in inputs {
@@ -1522,6 +1832,9 @@ pub fn local_paths(inputs: &[String]) -> Result<Vec<PathBuf>> {
             out.insert(p);
         } else if !i.trim().is_empty() {
             bail!("找不到檔案或資料夾：{}", p.display());
+        }
+        if out.len() > MAX_LOCAL_TIFFS {
+            bail!("超過 {MAX_LOCAL_TIFFS} 個 GeoTIFF；請分批或縮小資料夾範圍。");
         }
     }
     Ok(out.into_iter().collect())
@@ -1544,6 +1857,9 @@ fn walk(dir: &Path, out: &mut BTreeSet<PathBuf>, depth: usize) -> Result<()> {
             .is_some_and(|x| x.eq_ignore_ascii_case("tif") || x.eq_ignore_ascii_case("tiff"))
         {
             out.insert(p);
+            if out.len() > MAX_LOCAL_TIFFS {
+                bail!("超過 {MAX_LOCAL_TIFFS} 個 GeoTIFF；請分批或縮小資料夾範圍。");
+            }
         }
     }
     Ok(())
@@ -1741,20 +2057,35 @@ pub fn load_cutlines(
 // Preview / estimate
 // ----------------------------------------------------------------------------------------------
 
-pub fn quality_dir(c: &Config, base: &Path) -> (PathBuf, String) {
-    let mut p = base.to_path_buf();
-    let mut suffix = String::new();
+pub fn quality_base(c: &Config, base: &Path) -> PathBuf {
     let sharp = if c.sharpen() { "light" } else { "none" };
-    if !(c.resampling == Resampling::Legacy && !c.sharpen()) {
-        p = p
-            .join("Quality")
-            .join(format!("q1-{}-{sharp}", c.resampling.as_str()));
+    if c.resampling == Resampling::Legacy && !c.sharpen() {
+        base.to_path_buf()
+    } else {
+        base.join("Quality")
+            .join(format!("q1-{}-{sharp}", c.resampling.as_str()))
     }
-    if c.tile_format == TileFormat::Webp {
-        p = p.join("Formats/webp");
-        suffix.push_str("-webp");
+}
+
+pub fn format_dir(base: &Path, fmt: TileFormat) -> PathBuf {
+    match fmt {
+        TileFormat::Jpeg => base.join("Formats/jpeg"),
+        TileFormat::Webp => base.join("Formats/webp"),
+        TileFormat::Png => base.to_path_buf(),
     }
-    (p, suffix)
+}
+
+fn format_name(name: &str, fmt: TileFormat) -> String {
+    let label = match fmt {
+        TileFormat::Png => "PNG",
+        TileFormat::Jpeg => "JPEG",
+        TileFormat::Webp => "WebP",
+    };
+    format!("{label}-{name}")
+}
+
+pub fn quality_dir(c: &Config, base: &Path) -> PathBuf {
+    format_dir(&quality_base(c, base), c.tile_format)
 }
 
 fn batch_dir(c: &Config, base: &Path, a: u8, b: u8) -> PathBuf {
@@ -1787,11 +2118,19 @@ pub fn preview(c: &Config) -> Result<Value> {
             Some(t) => total_tiles += t,
             None => estimable = false,
         }
-        let (_, suffix) = quality_dir(c, &g.out);
+        let extras = c.extra_formats();
         gj.push(json!({
             "layer": g.name, "count": g.entries.len(), "superseded": g.superseded, "note": g.note, "clip": g.clip,
             "tiles": tiles,
-            "mbtiles": if rendering && c.mbtiles { batches.iter().map(|(a, b)| mbtiles::file_name(&format!("{}{suffix}", g.name), *a, *b)).collect::<Vec<_>>() } else { vec![] },
+            "mbtiles": if rendering && c.mbtiles {
+                batches.iter().flat_map(|(a, b)| {
+                    let mut names = vec![mbtiles::file_name(&format_name(&g.name, c.tile_format), *a, *b)];
+                    for fmt in &extras {
+                        names.push(mbtiles::file_name(&format_name(&g.name, *fmt), *a, *b));
+                    }
+                    names
+                }).collect::<Vec<_>>()
+            } else { vec![] },
             "sheets": g.entries.iter().map(|e| json!({"sheet": e.item.sheet, "date": e.date, "year": e.year, "url": e.item.url})).collect::<Vec<_>>(),
         }));
     }
@@ -1801,7 +2140,10 @@ pub fn preview(c: &Config) -> Result<Value> {
         "groupCount": groups.len(), "groups": gj, "signature": sig,
         "zoomBatches": batches.iter().map(|(a, b)| json!({"zmin": a, "zmax": b})).collect::<Vec<_>>(),
         "downloadOnly": !rendering,
-        "sizeEstimate": if estimable && rendering { json!({"tiles": total_tiles, "bytes": (total_tiles as f64 * c.estimate_tile_kib * 1024.0) as u64, "upperBound": true}) } else { Value::Null },
+        "sizeEstimate": if estimable && rendering {
+            let copies = 1 + c.extra_formats().len() as u64;
+            json!({"tiles": total_tiles.saturating_mul(copies), "bytes": (total_tiles as f64 * copies as f64 * c.estimate_tile_kib * 1024.0) as u64, "upperBound": true})
+        } else { Value::Null },
         "footprints": {"type": "FeatureCollection", "features": feats},
     }))
 }
@@ -1849,9 +2191,16 @@ fn sources_for(
     }
     for (e, paths) in files {
         for p in paths {
-            let t = Arc::new(GeoTiff::open(p, c.hk80).with_context(|| p.display().to_string())?);
-            let mut s = Source::new(t);
+            let mut s = Source::deferred(p, c.hk80);
             s.label = e.item.sheet.clone();
+            if c.source == "lidar" {
+                s.elevation_only = true;
+                s.elevation = if c.lidar_style == "terrain-rgb" {
+                    crate::geotiff::ElevationMode::TerrainRgb
+                } else {
+                    crate::geotiff::ElevationMode::Hillshade
+                };
+            }
             if g.clip {
                 s.footprint = e.footprint.clone();
                 s.border_px = g.border_px;
@@ -1910,7 +2259,7 @@ fn render_group(
     sources: &[Source],
     ctx: &Ctx,
 ) -> Result<Vec<String>> {
-    let (qdir, suffix) = quality_dir(c, out_base);
+    let qdir = quality_dir(c, out_base);
     let mut done = vec![];
     let opts = c.render_opts();
     for (a, b) in zoom_batches(c)? {
@@ -1922,22 +2271,58 @@ fn render_group(
             "{name}：Z{}–Z{} 共 {} 個圖磚",
             r.zmin, r.zmax, r.tiles
         ));
-        if c.mbtiles {
-            let mut meta = g.extra_meta.clone();
-            meta.push((
-                "hk_geotiles_sources".into(),
-                serde_json::to_string(
-                    &g.entries.iter().map(|e| &e.item.sheet).collect::<Vec<_>>(),
-                )?,
+        let mut meta = g.extra_meta.clone();
+        meta.push((
+            "hk_geotiles_sources".into(),
+            serde_json::to_string(&g.entries.iter().map(|e| &e.item.sheet).collect::<Vec<_>>())?,
+        ));
+        done.push(publish_tiles(
+            c,
+            &dir,
+            &r.xyz,
+            &format_name(name, c.tile_format),
+            &meta,
+            ctx,
+        )?);
+        let qbase = quality_base(c, out_base);
+        for fmt in c.extra_formats() {
+            ctx.check()?;
+            let edir = format_dir(&qbase, fmt);
+            let extra_dir = batch_dir(c, &edir, a, b);
+            ctx.log(&format!(
+                "{name}：另存 {} Z{a}–Z{b} → {}",
+                fmt.ext(),
+                extra_dir.display()
             ));
-            let info = mbtiles::pack(&r.xyz, &dir, &format!("{name}{suffix}"), &meta, ctx)?;
-            ctx.log(&format!("{}：{} 個圖磚", info.name, info.tiles));
-            done.push(info.path.display().to_string());
-        } else {
-            done.push(r.xyz.display().to_string());
+            render::transcode_xyz(&r.xyz, &extra_dir.join("xyz"), fmt, opts.workers, ctx)?;
+            done.push(publish_tiles(
+                c,
+                &extra_dir,
+                &extra_dir.join("xyz"),
+                &format_name(name, fmt),
+                &meta,
+                ctx,
+            )?);
         }
     }
     Ok(done)
+}
+
+fn publish_tiles(
+    c: &Config,
+    dir: &Path,
+    xyz: &Path,
+    name: &str,
+    meta: &[(String, String)],
+    ctx: &Ctx,
+) -> Result<String> {
+    if c.mbtiles {
+        let info = mbtiles::pack(xyz, dir, name, meta, ctx)?;
+        ctx.log(&format!("{}：{} 個圖磚", info.name, info.tiles));
+        Ok(info.path.display().to_string())
+    } else {
+        Ok(xyz.display().to_string())
+    }
 }
 
 pub fn run(c: &Config, ctx: &Ctx) -> Result<String> {
@@ -2043,27 +2428,48 @@ pub fn pack_existing(c: &Config, ctx: &Ctx) -> Result<String> {
     let _lock = WorkLock::acquire(&work)?;
     let mut done = vec![];
     for g in plans(c, Some(ctx))? {
-        let (q, suffix) = quality_dir(c, &g.out);
-        let mut candidates = vec![q.clone()];
+        let mut bases = vec![quality_base(c, &g.out)];
         if let Ok(rd) = std::fs::read_dir(&g.out) {
             for e in rd.flatten() {
                 if e.file_name().to_string_lossy().starts_with("Partial-") {
-                    candidates.push(quality_dir(c, &e.path()).0);
+                    bases.push(quality_base(c, &e.path()));
                 }
             }
         }
-        for base in candidates {
+        for base in bases {
+            let q = format_dir(&base, c.tile_format);
             for (a, b) in zoom_batches(c)? {
-                let dir = batch_dir(c, &base, a, b);
-                if dir.join("xyz/metadata.json").is_file() {
+                let dir = batch_dir(c, &q, a, b);
+                let xyz = dir.join("xyz");
+                if xyz.join("metadata.json").is_file() {
                     let info = mbtiles::pack(
-                        &dir.join("xyz"),
+                        &xyz,
                         &dir,
-                        &format!("{}{suffix}", g.name),
+                        &format_name(&g.name, c.tile_format),
                         &g.extra_meta,
                         ctx,
                     )?;
                     done.push(info.path.display().to_string());
+                    for fmt in c.extra_formats() {
+                        ctx.check()?;
+                        let edir = format_dir(&base, fmt);
+                        let extra_dir = batch_dir(c, &edir, a, b);
+                        render::transcode_xyz(
+                            &xyz,
+                            &extra_dir.join("xyz"),
+                            fmt,
+                            render::worker_count(c.tile_workers),
+                            ctx,
+                        )?;
+                        let info = mbtiles::pack(
+                            &extra_dir.join("xyz"),
+                            &extra_dir,
+                            &format_name(&g.name, fmt),
+                            &g.extra_meta,
+                            ctx,
+                        )?;
+                        done.push(info.path.display().to_string());
+                    }
                 }
             }
         }
@@ -2187,20 +2593,49 @@ pub fn refresh_index(c: &Config, ctx: &Ctx) -> Result<String> {
 // Catalogue / index views for the UI
 // ----------------------------------------------------------------------------------------------
 
+fn survey_year_counts(s: &CatalogSpec, work: &Path) -> Result<(String, Vec<Value>)> {
+    let local = work
+        .join("SurveyIndex")
+        .join(format!("{}.json.gz", s.storage));
+    let gz = if local_index_ready(&local) && s.key != "t600-supplied" {
+        std::fs::read(&local)?
+    } else {
+        asset(&format!("survey-catalogs/{}.json.gz", s.storage))?
+    };
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&gz[..]), &mut text)?;
+    let d: Value = serde_json::from_str(&text)?;
+    let mut years: BTreeMap<String, (usize, BTreeSet<String>)> = BTreeMap::new();
+    for f in d["features"].as_array().unwrap_or(&Vec::new()) {
+        let a = &f["attributes"];
+        let date = hk_date(a["EDITION_DATE"].as_f64().unwrap_or(0.0));
+        let Some(year) = date.get(..4).filter(|y| y.len() == 4) else {
+            continue;
+        };
+        let sheet = a["SHEETNO"].as_str().unwrap_or("");
+        if sheet.is_empty() {
+            continue;
+        }
+        let e = years.entry(year.to_string()).or_default();
+        e.0 += 1;
+        e.1.insert(sheet.to_string());
+    }
+    Ok((
+        d["retrievedAt"].as_str().unwrap_or("").to_string(),
+        years
+            .iter()
+            .map(|(y, (n, sh))| json!({"year": y, "editions": n, "count": sh.len()}))
+            .collect(),
+    ))
+}
+
 pub fn catalogs_summary(work: &Path) -> Result<Value> {
     let mut survey = vec![];
     for s in &CATALOGS {
-        let cat = catalog(s.key, Some(work))?;
-        let mut years: BTreeMap<&str, (usize, BTreeSet<&str>)> = BTreeMap::new();
-        for r in &cat.rows {
-            let e = years.entry(r.year.as_str()).or_default();
-            e.0 += 1;
-            e.1.insert(r.sheet.as_str());
-        }
+        let (retrieved, years) = survey_year_counts(s, work)?;
         survey.push(json!({
-            "key": s.key, "title": s.title, "layer": s.layer, "retrievedAt": cat.retrieved,
-            "rawCount": cat.rows.len() + cat.invalid.len(), "excluded": cat.invalid,
-            "years": years.iter().map(|(y, (n, sh))| json!({"year": y, "editions": n, "count": sh.len()})).collect::<Vec<_>>(),
+            "key": s.key, "title": s.title, "layer": s.layer, "retrievedAt": retrieved,
+            "years": years,
         }));
     }
     Ok(json!({
@@ -2212,9 +2647,42 @@ pub fn catalogs_summary(work: &Path) -> Result<Value> {
     }))
 }
 
+fn year_rows(mut rows: Vec<IndexRow>, years: &[String]) -> Vec<IndexRow> {
+    if years.is_empty() {
+        return rows;
+    }
+    let chosen: BTreeSet<&str> = years.iter().map(String::as_str).collect();
+    rows.retain(|r| chosen.contains(r.year.as_str()));
+    rows
+}
+
 /// All index sheets of a source as GeoJSON (for the selection map).
 pub fn index_geojson(c: &Config) -> Result<Value> {
     let rows: Vec<IndexRow> = match c.source.as_str() {
+        "dop" => {
+            let mut v = vec![];
+            let indexes = dop_indexes();
+            for (year, _) in DOP_DATASETS {
+                if !c.years.iter().any(|y| y == year) {
+                    continue;
+                }
+                for s in indexes.get(year).into_iter().flatten() {
+                    v.push(IndexRow {
+                        oid: 0,
+                        sheet: s.sheet.clone(),
+                        url: String::new(),
+                        year: year.to_string(),
+                        date: String::new(),
+                        edition: 0,
+                        ring_ll: s.ring_ll.clone(),
+                        footprint: Some(Footprint::rect(s.bounds)),
+                        catalog: "dop1000".into(),
+                        variant: String::new(),
+                    });
+                }
+            }
+            v
+        }
         "ortho37" => {
             let mut v = vec![];
             for p in &c.ortho_products {
@@ -2222,8 +2690,18 @@ pub fn index_geojson(c: &Config) -> Result<Value> {
             }
             v
         }
+        "lidar" => {
+            let mut v = vec![];
+            for p in &c.lidar_products {
+                v.extend(lidar_index_rows(p)?);
+            }
+            v
+        }
         s if s.starts_with("ib") => ib_rows(s)?,
-        "old600" => catalog("old600", Some(&c.work_dir()))?.rows.clone(),
+        "old600" => year_rows(
+            catalog("old600", Some(&c.work_dir()))?.rows.clone(),
+            &c.old600_years,
+        ),
         "survey" => {
             let keys: Vec<&str> = match c.survey_catalog.as_str() {
                 "combined-v31" => vec!["t600-supplied", "t1200"],
@@ -2234,18 +2712,25 @@ pub fn index_geojson(c: &Config) -> Result<Value> {
             for k in keys {
                 v.extend(catalog(k, Some(&c.work_dir()))?.rows.iter().cloned());
             }
-            v
+            year_rows(v, &c.survey_years)
         }
         _ => vec![],
     };
-    // One feature per sheet geometry; years aggregated.
-    let mut agg: BTreeMap<String, (Vec<[f64; 2]>, BTreeSet<String>)> = BTreeMap::new();
+    // Survey and OLD600 keep one polygon per sheet-year so a click can select that year.
+    // Other sources aggregate every year of the same sheet.
+    let per_year = matches!(c.source.as_str(), "survey" | "old600");
+    let mut agg: BTreeMap<String, (String, Vec<[f64; 2]>, BTreeSet<String>)> = BTreeMap::new();
     for r in rows {
+        let key = if per_year {
+            format!("{}\0{}", r.sheet, r.year)
+        } else {
+            r.sheet.clone()
+        };
         let e = agg
-            .entry(r.sheet.clone())
-            .or_insert_with(|| (r.ring_ll.clone(), BTreeSet::new()));
+            .entry(key)
+            .or_insert_with(|| (r.sheet.clone(), r.ring_ll.clone(), BTreeSet::new()));
         if !r.year.is_empty() {
-            e.1.insert(r.year.clone());
+            e.2.insert(r.year.clone());
         }
     }
     let round = |r: &Vec<[f64; 2]>| {
@@ -2254,7 +2739,7 @@ pub fn index_geojson(c: &Config) -> Result<Value> {
             .collect::<Vec<_>>()
     };
     Ok(
-        json!({"type": "FeatureCollection", "features": agg.iter().map(|(s, (r, y))| json!({
+        json!({"type": "FeatureCollection", "features": agg.values().map(|(s, r, y)| json!({
         "type": "Feature", "properties": {"sheet": s, "years": y.iter().cloned().collect::<Vec<_>>().join(",")},
         "geometry": {"type": "Polygon", "coordinates": [round(r)]}})).collect::<Vec<_>>()}),
     )
@@ -2289,6 +2774,30 @@ mod tests {
         assert!(c.rows.len() > 100);
         let years: BTreeSet<_> = c.rows.iter().map(|r| r.year.as_str()).collect();
         assert!(years.contains("1922") && years.contains("1935"));
+        let filtered = index_geojson(&Config {
+            source: "old600".into(),
+            old600_years: vec!["1922".into()],
+            work: "/nonexistent-hkgt".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        let feats = filtered["features"].as_array().unwrap();
+        assert!(!feats.is_empty());
+        assert!(feats.iter().all(|f| f["properties"]["years"] == "1922"));
+        let all = index_geojson(&Config {
+            source: "old600".into(),
+            old600_years: vec![],
+            work: "/nonexistent-hkgt".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        let years_shown: BTreeSet<_> = all["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["properties"]["years"].as_str().unwrap_or(""))
+            .collect();
+        assert!(years_shown.contains("1922") && years_shown.contains("1935"));
         let t = catalog("t1200", None).unwrap();
         assert!(t.rows.len() > 1000);
         assert_eq!(historical_catalog().unwrap().len(), 33);
@@ -2310,7 +2819,10 @@ mod tests {
         assert_eq!(gs[0].entries.len(), 3);
         assert!(gs[0].clip && gs[0].entries.iter().all(|e| e.footprint.is_some()));
         let p = preview(&c).unwrap();
-        assert_eq!(p["groups"][0]["mbtiles"][0], "OLD600-1922-Z12-Z16.mbtiles");
+        assert_eq!(
+            p["groups"][0]["mbtiles"][0],
+            "PNG-OLD600-1922-Z12-Z16.mbtiles"
+        );
     }
 
     #[test]
@@ -2333,6 +2845,135 @@ mod tests {
         assert_eq!(g[0].name, "iB20000");
         let fp = g[0].entries[0].footprint.as_ref().unwrap();
         assert!(fp.polygons.is_empty() && fp.bounds[0] > 790000.0);
+    }
+
+    #[test]
+    fn dop1000_layer_name_avoids_redundant_year_prefix() {
+        let c = Config {
+            mbtiles_name: "dop1000-1963".into(),
+            ..Default::default()
+        };
+        let name = dop_layer_name(&c, "1963").unwrap();
+        assert_eq!(
+            mbtiles::file_name(&format_name(&name, TileFormat::Webp), 10, 16),
+            "WebP-DOP1000-1963P-Z10-Z16.mbtiles"
+        );
+        assert_eq!(
+            mbtiles::file_name(&format_name(&name, TileFormat::Png), 10, 16),
+            "PNG-DOP1000-1963P-Z10-Z16.mbtiles"
+        );
+        assert_eq!(
+            mbtiles::file_name(&format_name(&name, TileFormat::Jpeg), 10, 16),
+            "JPEG-DOP1000-1963P-Z10-Z16.mbtiles"
+        );
+        assert_eq!(
+            dop_layer_name(&c, "1976").unwrap(),
+            "dop1000-1963-DOP1000-1976P"
+        );
+    }
+
+    #[test]
+    fn dop1000_index_places_known_sheet() {
+        let indexes = dop_indexes();
+        assert_eq!(indexes["1963"].len(), 2776);
+        assert_eq!(indexes["1976"].len(), 782);
+        assert_eq!(indexes["1982"].len(), 1137);
+        let sheet = indexes["1963"]
+            .iter()
+            .find(|s| s.sheet == "T11-NE-11D")
+            .unwrap();
+        assert_eq!(sheet.bounds, [838250.0, 820400.0, 839000.0, 821000.0]);
+        assert!(indexes["1976"].iter().any(|s| s.sheet == "T11-NE-11D"));
+        assert!(indexes["1963"].iter().any(|s| s.sheet == "T13-SE-11B"));
+        assert!(!indexes["1976"].iter().any(|s| s.sheet == "T13-SE-11B"));
+        let (lon, lat) = geo::hk80_to_lonlat(838250.0, 820400.0).unwrap();
+        let sw = sheet
+            .ring_ll
+            .iter()
+            .min_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])))
+            .unwrap();
+        assert!((sw[0] - lon).abs() < 1e-6 && (sw[1] - lat).abs() < 1e-6);
+
+        let c = Config {
+            source: "dop".into(),
+            years: vec!["1963".into(), "1976".into()],
+            ..Default::default()
+        };
+        let gj = index_geojson(&c).unwrap();
+        let feats = gj["features"].as_array().unwrap();
+        // 1976 adds six sheets that 1963 does not cover.
+        assert_eq!(feats.len(), 2782);
+        let both = feats
+            .iter()
+            .find(|f| f["properties"]["sheet"] == "T11-NE-11D")
+            .unwrap();
+        assert_eq!(both["properties"]["years"], "1963,1976");
+        let only = feats
+            .iter()
+            .find(|f| f["properties"]["sheet"] == "T13-SE-11B")
+            .unwrap();
+        assert_eq!(only["properties"]["years"], "1963");
+        let err = plans(
+            &Config {
+                source: "dop".into(),
+                years: vec!["1976".into()],
+                dop_sheets: "T13-SE-11B".into(),
+                ..Default::default()
+            },
+            None,
+        );
+        assert!(err.unwrap_err().to_string().contains("T13-SE-11B"));
+    }
+
+    #[test]
+    fn local_preview_and_quality_accept_5000_geotiffs() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..MAX_LOCAL_TIFFS {
+            let p = dir.path().join(format!("{i:04}.tif"));
+            crate::geotiff::write_rgba(
+                &p,
+                2,
+                2,
+                &[100; 16],
+                &[830000.0, 1.0, 0.0, 820000.0, 0.0, -1.0],
+                &crate::geotiff::RawGeoTags::default(),
+                geo::Crs::Hk80,
+                &[],
+            )
+            .unwrap();
+        }
+        let c = Config {
+            source: "local".into(),
+            local_paths: vec![dir.path().display().to_string()],
+            local_layout: "merged".into(),
+            work: dir.path().join("work").display().to_string(),
+            ..Default::default()
+        };
+        let p = preview(&c).unwrap();
+        assert_eq!(p["count"], MAX_LOCAL_TIFFS);
+        assert_eq!(p["groupCount"], 1);
+        assert_eq!(
+            p["footprints"]["features"].as_array().unwrap().len(),
+            MAX_LOCAL_TIFFS
+        );
+        let (sources, _) = quality_sources(&c).unwrap();
+        assert_eq!(sources.len(), MAX_LOCAL_TIFFS);
+        assert_eq!(
+            sources[0].tiff().unwrap().retained_resources_for_test(),
+            (0, 0)
+        );
+    }
+
+    #[test]
+    fn local_discovery_accepts_5000_and_rejects_more() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..MAX_LOCAL_TIFFS {
+            std::fs::write(dir.path().join(format!("{i:04}.tif")), b"").unwrap();
+        }
+        let inputs = vec![dir.path().display().to_string()];
+        assert_eq!(local_paths(&inputs).unwrap().len(), MAX_LOCAL_TIFFS);
+        std::fs::write(dir.path().join("extra.tiff"), b"").unwrap();
+        assert!(local_paths(&inputs).is_err());
     }
 
     #[test]

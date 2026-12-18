@@ -1,8 +1,8 @@
 //! Pure-Rust GeoTIFF access: georeferencing, chunk cache and RGBA windows.
 use crate::geo::{self, Bounds, Crs};
 use anyhow::{Context, Result, bail};
-use parking_lot::Mutex;
-use std::collections::HashMap;
+use parking_lot::{Condvar, Mutex};
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
@@ -26,6 +26,12 @@ enum PixelKind {
     Palette,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ElevationMode {
+    Hillshade,
+    TerrainRgb,
+}
+
 pub struct GeoTiff {
     pub path: PathBuf,
     pub width: u32,
@@ -45,17 +51,30 @@ pub struct GeoTiff {
     pub metadata: HashMap<String, String>,
     pool: Mutex<Vec<Dec>>,
     cache: Mutex<ChunkCache>,
+    inflight: Mutex<HashSet<u32>>,
+    decoded: Condvar,
+}
+
+struct ChunkData {
+    rgba: Vec<u8>,
+    elevation: Vec<f32>,
+}
+
+impl ChunkData {
+    fn len(&self) -> usize {
+        self.rgba.len() + self.elevation.len() * size_of::<f32>()
+    }
 }
 
 struct ChunkCache {
-    map: HashMap<u32, (Arc<Vec<u8>>, u64)>,
+    map: HashMap<u32, (Arc<ChunkData>, u64)>,
     tick: u64,
     bytes: usize,
     budget: usize,
 }
 
 impl ChunkCache {
-    fn get(&mut self, k: u32) -> Option<Arc<Vec<u8>>> {
+    fn get(&mut self, k: u32) -> Option<Arc<ChunkData>> {
         self.tick += 1;
         let t = self.tick;
         self.map.get_mut(&k).map(|e| {
@@ -63,7 +82,7 @@ impl ChunkCache {
             e.0.clone()
         })
     }
-    fn put(&mut self, k: u32, v: Arc<Vec<u8>>) {
+    fn put(&mut self, k: u32, v: Arc<ChunkData>) {
         self.tick += 1;
         self.bytes += v.len();
         if let Some(old) = self.map.insert(k, (v, self.tick)) {
@@ -178,7 +197,7 @@ impl GeoTiff {
             } => (PixelKind::GrayA, bit_depth, 2),
             other => bail!("{}: unsupported colour type {other:?}", path.display()),
         };
-        if !matches!(bits, 1 | 2 | 4 | 8 | 16) {
+        if !matches!(bits, 1 | 2 | 4 | 8 | 16) && !(bits == 32 && kind == PixelKind::Gray) {
             bail!("{}: unsupported bit depth {bits}", path.display());
         }
         let palette = if kind == PixelKind::Palette {
@@ -329,13 +348,17 @@ impl GeoTiff {
             chunk_h: chunk_h.max(1),
             chunks_across,
             metadata,
-            pool: Mutex::new(vec![d]),
+            // The metadata decoder is dropped here. Thousands of prepared sources must
+            // not retain thousands of file descriptors; decoders are opened per chunk.
+            pool: Mutex::new(vec![]),
             cache: Mutex::new(ChunkCache {
                 map: HashMap::new(),
                 tick: 0,
                 bytes: 0,
-                budget: 384 << 20,
+                budget: 512 << 20,
             }),
+            inflight: Mutex::new(HashSet::new()),
+            decoded: Condvar::new(),
         })
     }
 
@@ -396,10 +419,29 @@ impl GeoTiff {
         .sqrt()
     }
 
-    fn chunk_rgba(&self, idx: u32) -> Result<Arc<Vec<u8>>> {
-        if let Some(c) = self.cache.lock().get(idx) {
-            return Ok(c);
+    fn chunk_rgba(&self, idx: u32) -> Result<Arc<ChunkData>> {
+        loop {
+            if let Some(c) = self.cache.lock().get(idx) {
+                return Ok(c);
+            }
+            let mut flight = self.inflight.lock();
+            if flight.contains(&idx) {
+                self.decoded.wait(&mut flight);
+                continue;
+            }
+            flight.insert(idx);
+            drop(flight);
+            let decoded = self.decode_chunk(idx);
+            if let Ok(rgba) = &decoded {
+                self.cache.lock().put(idx, rgba.clone());
+            }
+            self.inflight.lock().remove(&idx);
+            self.decoded.notify_all();
+            return decoded;
         }
+    }
+
+    fn decode_chunk(&self, idx: u32) -> Result<Arc<ChunkData>> {
         let mut dec = match self.pool.lock().pop() {
             Some(d) => d,
             None => open_decoder(&self.path)?,
@@ -408,12 +450,72 @@ impl GeoTiff {
         let res = dec.read_chunk(idx);
         self.pool.lock().push(dec);
         let data = res.with_context(|| format!("{}: read chunk {idx}", self.path.display()))?;
-        let rgba = Arc::new(self.to_rgba(data, cw as usize, ch as usize)?);
-        self.cache.lock().put(idx, rgba.clone());
-        Ok(rgba)
+        let chunk = if self.is_elevation() {
+            ChunkData {
+                rgba: vec![],
+                elevation: self.to_elevation(data, cw as usize * ch as usize)?,
+            }
+        } else {
+            ChunkData {
+                rgba: self.to_rgba(data, cw as usize, ch as usize)?,
+                elevation: vec![],
+            }
+        };
+        Ok(Arc::new(chunk))
+    }
+
+    /// Release file-backed resources after this source has finished rendering.
+    /// The source can be rendered again on demand.
+    pub fn release_resources(&self) {
+        self.pool.lock().clear();
+        let mut cache = self.cache.lock();
+        cache.map.clear();
+        cache.bytes = 0;
+    }
+
+    #[cfg(test)]
+    pub fn retained_resources_for_test(&self) -> (usize, usize) {
+        (self.pool.lock().len(), self.cache.lock().map.len())
+    }
+
+    pub fn is_elevation(&self) -> bool {
+        self.kind == PixelKind::Gray && self.bits == 32
+    }
+
+    fn to_elevation(&self, data: DecodingResult, n: usize) -> Result<Vec<f32>> {
+        let DecodingResult::F32(values) = data else {
+            bail!(
+                "{}: elevation raster must contain Float32 samples",
+                self.path.display()
+            );
+        };
+        if values.len() < n {
+            bail!("{}: incomplete elevation chunk", self.path.display());
+        }
+        Ok(values
+            .into_iter()
+            .take(n)
+            .map(|z| {
+                if !z.is_finite()
+                    || self.nodata.is_some_and(|nd| (z as f64 - nd).abs() < 1e-6)
+                    || matches!(z, -9999.0 | -32768.0)
+                {
+                    f32::NAN
+                } else {
+                    z
+                }
+            })
+            .collect())
     }
 
     fn to_rgba(&self, data: DecodingResult, w: usize, h: usize) -> Result<Vec<u8>> {
+        if self.bits == 8
+            && self.nodata.is_none()
+            && let DecodingResult::U8(v) = &data
+            && let Some(rgba) = self.rgba_from_u8(v, w * h)
+        {
+            return Ok(rgba);
+        }
         let n = w * h;
         let mut out = vec![0u8; n * 4];
         let ns = self.samples;
@@ -514,10 +616,63 @@ impl GeoTiff {
         Ok(out)
     }
 
-    /// Read an RGBA window. With `step > 1`, each output pixel is the alpha-weighted
-    /// mean of a `step × step` block (anti-aliased decimation for low zooms).
-    /// Pixels outside the raster are transparent.
+    fn rgba_from_u8(&self, v: &[u8], n: usize) -> Option<Vec<u8>> {
+        let mut out = vec![0u8; n * 4];
+        match self.kind {
+            PixelKind::Gray if v.len() >= n => {
+                for i in 0..n {
+                    out[i * 4..i * 4 + 4].copy_from_slice(&[v[i], v[i], v[i], 255]);
+                }
+            }
+            PixelKind::GrayA if v.len() >= n * 2 => {
+                for i in 0..n {
+                    let g = v[i * 2];
+                    out[i * 4..i * 4 + 4].copy_from_slice(&[g, g, g, v[i * 2 + 1]]);
+                }
+            }
+            PixelKind::Rgb if v.len() >= n * 3 => {
+                for i in 0..n {
+                    let s = i * 3;
+                    out[i * 4..i * 4 + 4].copy_from_slice(&[v[s], v[s + 1], v[s + 2], 255]);
+                }
+            }
+            PixelKind::Rgba if v.len() >= n * 4 => out[..n * 4].copy_from_slice(&v[..n * 4]),
+            _ => return None,
+        }
+        Some(out)
+    }
+
+    /// Read an RGBA window. Floating-point rasters use hillshade by default.
     pub fn read_window(
+        &self,
+        x0: i64,
+        y0: i64,
+        w: usize,
+        h: usize,
+        step: usize,
+    ) -> Result<Vec<u8>> {
+        self.read_window_mode(x0, y0, w, h, step, ElevationMode::Hillshade)
+    }
+
+    pub fn read_window_mode(
+        &self,
+        x0: i64,
+        y0: i64,
+        w: usize,
+        h: usize,
+        step: usize,
+        elevation: ElevationMode,
+    ) -> Result<Vec<u8>> {
+        if self.is_elevation() {
+            self.read_elevation_window(x0, y0, w, h, step, elevation)
+        } else {
+            self.read_image_window(x0, y0, w, h, step)
+        }
+    }
+
+    /// With `step > 1`, each output pixel is the alpha-weighted mean of a
+    /// `step × step` block (anti-aliased decimation for low zooms).
+    fn read_image_window(
         &self,
         x0: i64,
         y0: i64,
@@ -548,16 +703,39 @@ impl GeoTiff {
                         cy as u32
                     };
                     let chunk = self.chunk_rgba(idx)?;
-                    let chunk_w = if self.tiled { cw } else { self.width as i64 };
+                    let chunk = &chunk.rgba;
+                    // Nominal tile size. Edge tiles are smaller: tiff 0.11 returns only the
+                    // valid pixels, packed to that size, not padded out to chunk_w. Indexing
+                    // those with the nominal width drops and scrambles a square along the
+                    // raster border.
+                    let nominal_w = if self.tiled { cw } else { self.width as i64 };
                     let (bx, by) = (if self.tiled { cx * cw } else { 0 }, cy * ch);
-                    let rows = (chunk.len() / 4) as i64 / chunk_w;
-                    let (ix0, ix1) = (sx0.max(bx), sx1.min(bx + chunk_w));
-                    let (iy0, iy1) = (sy0.max(by), sy1.min(by + rows));
+                    let valid_w = (self.width as i64 - bx).clamp(0, nominal_w);
+                    let valid_h = (self.height as i64 - by).clamp(0, ch);
+                    let pixels = (chunk.len() / 4) as i64;
+                    let stride = if valid_w > 0 && pixels == valid_w * valid_h {
+                        valid_w
+                    } else if nominal_w > 0 && pixels % nominal_w == 0 {
+                        nominal_w
+                    } else if valid_w > 0 && pixels % valid_w == 0 {
+                        valid_w
+                    } else {
+                        bail!(
+                            "{}: chunk {idx} is {pixels} px, expected {valid_w}x{valid_h} or stride {nominal_w}",
+                            self.path.display()
+                        );
+                    };
+                    let rows = pixels / stride;
+                    let (ix0, ix1) = (sx0.max(bx), sx1.min(bx + valid_w));
+                    let (iy0, iy1) = (sy0.max(by), sy1.min(by + valid_h).min(by + rows));
                     for y in iy0..iy1 {
                         let orow = ((y - y0) as usize) / step;
-                        let src_row = ((y - by) * chunk_w) as usize * 4;
+                        let src_row = ((y - by) * stride) as usize * 4;
                         for x in ix0..ix1 {
                             let s = src_row + (x - bx) as usize * 4;
+                            if s + 3 >= chunk.len() {
+                                continue;
+                            }
                             let a = chunk[s + 3] as u32;
                             let o = (orow * ow + ((x - x0) as usize) / step) * 5;
                             acc[o] += chunk[s] as u32 * a;
@@ -584,6 +762,139 @@ impl GeoTiff {
         Ok(out)
     }
 
+    /// Average elevation in source pixels before encoding or shading. No-data cells do not
+    /// contribute to the mean; an entirely empty block remains NaN.
+    fn elevation_values(
+        &self,
+        x0: i64,
+        y0: i64,
+        w: usize,
+        h: usize,
+        step: usize,
+    ) -> Result<Vec<f32>> {
+        let step = step.max(1);
+        let (ow, oh) = (w.div_ceil(step), h.div_ceil(step));
+        let mut sum = vec![0f64; ow * oh];
+        let mut count = vec![0u32; ow * oh];
+        let (cw, ch) = (self.chunk_w as i64, self.chunk_h as i64);
+        let (sx0, sy0) = (x0.max(0), y0.max(0));
+        let (sx1, sy1) = (
+            (x0 + w as i64).min(self.width as i64),
+            (y0 + h as i64).min(self.height as i64),
+        );
+        if sx0 < sx1 && sy0 < sy1 {
+            let (cx0, cx1) = if self.tiled {
+                (sx0 / cw, (sx1 - 1) / cw)
+            } else {
+                (0, 0)
+            };
+            for cy in sy0 / ch..=(sy1 - 1) / ch {
+                for cx in cx0..=cx1 {
+                    let idx = if self.tiled {
+                        (cy as u32) * self.chunks_across + cx as u32
+                    } else {
+                        cy as u32
+                    };
+                    let chunk = self.chunk_rgba(idx)?;
+                    let values = &chunk.elevation;
+                    let nominal_w = if self.tiled { cw } else { self.width as i64 };
+                    let (bx, by) = (if self.tiled { cx * cw } else { 0 }, cy * ch);
+                    let valid_w = (self.width as i64 - bx).clamp(0, nominal_w);
+                    let valid_h = (self.height as i64 - by).clamp(0, ch);
+                    let pixels = values.len() as i64;
+                    let stride = if valid_w > 0 && pixels == valid_w * valid_h {
+                        valid_w
+                    } else if nominal_w > 0 && pixels % nominal_w == 0 {
+                        nominal_w
+                    } else {
+                        valid_w
+                    };
+                    if stride <= 0 {
+                        continue;
+                    }
+                    let rows = pixels / stride;
+                    let (ix0, ix1) = (sx0.max(bx), sx1.min(bx + valid_w));
+                    let (iy0, iy1) = (sy0.max(by), sy1.min(by + valid_h).min(by + rows));
+                    for y in iy0..iy1 {
+                        let orow = ((y - y0) as usize) / step;
+                        let src_row = ((y - by) * stride) as usize;
+                        for x in ix0..ix1 {
+                            let z = values[src_row + (x - bx) as usize];
+                            if z.is_finite() {
+                                let o = orow * ow + ((x - x0) as usize) / step;
+                                sum[o] += z as f64;
+                                count[o] += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(sum
+            .into_iter()
+            .zip(count)
+            .map(|(s, n)| {
+                if n == 0 {
+                    f32::NAN
+                } else {
+                    (s / n as f64) as f32
+                }
+            })
+            .collect())
+    }
+
+    fn read_elevation_window(
+        &self,
+        x0: i64,
+        y0: i64,
+        w: usize,
+        h: usize,
+        step: usize,
+        mode: ElevationMode,
+    ) -> Result<Vec<u8>> {
+        let step = step.max(1);
+        let (ow, oh) = (w.div_ceil(step), h.div_ceil(step));
+        let values = self.elevation_values(x0, y0, w, h, step)?;
+        let mut out = vec![0u8; ow * oh * 4];
+        for y in 0..oh {
+            for x in 0..ow {
+                let i = y * ow + x;
+                let z = values[i];
+                if !z.is_finite() {
+                    continue;
+                }
+                let rgba = match mode {
+                    ElevationMode::TerrainRgb => {
+                        let [r, g, b] = encode_terrain_height(z);
+                        [r, g, b, 255]
+                    }
+                    ElevationMode::Hillshade => {
+                        let at = |x: usize, y: usize| {
+                            let v = values[y * ow + x];
+                            if v.is_finite() { v } else { z }
+                        };
+                        let left = if x == 0 { z } else { at(x - 1, y) };
+                        let right = if x + 1 == ow { z } else { at(x + 1, y) };
+                        let up = if y == 0 { z } else { at(x, y - 1) };
+                        let down = if y + 1 == oh { z } else { at(x, y + 1) };
+                        let cell = (self.pixel_size() * step as f64).max(1e-9);
+                        let dx = (right - left) as f64 / (2.0 * cell);
+                        let dy = (up - down) as f64 / (2.0 * cell);
+                        let (nx, ny, nz) = (-dx, -dy, 1.0);
+                        let norm = (nx * nx + ny * ny + 1.0).sqrt();
+                        // Northwest light, 45° above the horizon.
+                        let light =
+                            (-0.5 * nx + 0.5 * ny + std::f64::consts::FRAC_1_SQRT_2 * nz) / norm;
+                        let shade = (255.0 * light).round().clamp(0.0, 255.0) as u8;
+                        [shade, shade, shade, 255]
+                    }
+                };
+                out[i * 4..i * 4 + 4].copy_from_slice(&rgba);
+            }
+        }
+        Ok(out)
+    }
+
     /// Raw GeoTIFF keys for copying georeferencing into a derived file.
     pub fn raw_geo_tags(&self) -> Result<RawGeoTags> {
         let mut d = open_decoder(&self.path)?;
@@ -602,6 +913,22 @@ impl GeoTiff {
                 .transpose()?,
         })
     }
+}
+
+/// Mapbox Terrain-RGB: height in metres = -10000 + (R·65536 + G·256 + B) / 10.
+pub fn encode_terrain_height(z: f32) -> [u8; 3] {
+    let value = ((z as f64 + 10000.0) * 10.0)
+        .round()
+        .clamp(0.0, 16_777_215.0) as u32;
+    [(value >> 16) as u8, (value >> 8) as u8, value as u8]
+}
+
+pub fn decode_terrain_height(px: [u8; 4]) -> Option<f32> {
+    if px[3] == 0 {
+        return None;
+    }
+    let value = (px[0] as u32) << 16 | (px[1] as u32) << 8 | px[2] as u32;
+    Some(-10000.0 + value as f32 / 10.0)
 }
 
 #[derive(Default)]
@@ -689,6 +1016,69 @@ mod tests {
     use super::*;
 
     #[test]
+    fn terrain_rgb_roundtrip_preserves_decimetre_heights() {
+        for z in [-100.0f32, -0.1, 0.0, 0.1, 12.3, 957.8] {
+            let [r, g, b] = encode_terrain_height(z);
+            let decoded = decode_terrain_height([r, g, b, 255]).unwrap();
+            assert!((decoded - z).abs() < 0.051, "{z} -> {decoded}");
+        }
+        assert_eq!(decode_terrain_height([1, 2, 3, 0]), None);
+    }
+
+    #[test]
+    fn float32_elevation_supports_terrain_and_hillshade() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("elevation.tif");
+        let values: Vec<f32> = (0..16).map(|v| v as f32).collect();
+        {
+            let mut enc = tiff::encoder::TiffEncoder::new(File::create(&p).unwrap()).unwrap();
+            let image = enc
+                .new_image::<tiff::encoder::colortype::Gray32Float>(4, 4)
+                .unwrap();
+            image.write_data(&values).unwrap();
+        }
+        std::fs::write(p.with_extension("tfw"), "1\n0\n0\n-1\n830000.5\n820000.5\n").unwrap();
+        let g = GeoTiff::open(&p, true).unwrap();
+        assert!(g.is_elevation());
+        let terrain = g
+            .read_window_mode(0, 0, 4, 4, 1, ElevationMode::TerrainRgb)
+            .unwrap();
+        for (i, z) in values.into_iter().enumerate() {
+            let px = terrain[i * 4..i * 4 + 4].try_into().unwrap();
+            assert_eq!(decode_terrain_height(px), Some(z));
+        }
+        let shade = g.read_window(0, 0, 4, 4, 1).unwrap();
+        assert_eq!(shade[3], 255);
+        assert!(shade[0] > 0);
+    }
+
+    #[test]
+    fn metadata_sources_do_not_retain_decoders_up_to_local_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("tiny.tif");
+        write_rgba(
+            &p,
+            2,
+            2,
+            &[100u8; 16],
+            &[830000.0, 1.0, 0.0, 820000.0, 0.0, -1.0],
+            &RawGeoTags::default(),
+            Crs::Hk80,
+            &[],
+        )
+        .unwrap();
+        let sources: Vec<GeoTiff> = (0..crate::sources::MAX_LOCAL_TIFFS)
+            .map(|_| GeoTiff::open(&p, true).unwrap())
+            .collect();
+        assert_eq!(sources.len(), 5000);
+        assert!(
+            sources
+                .iter()
+                .all(|t| t.retained_resources_for_test() == (0, 0))
+        );
+    }
+
+    #[test]
     fn write_then_read_roundtrip() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("t.tif");
@@ -721,5 +1111,83 @@ mod tests {
         assert_eq!(&win[4..12], &[0, 100, 200, 255, 1, 100, 200, 255]);
         let half = g.read_window(0, 0, 4, 2, 2).unwrap();
         assert_eq!(half.len(), 2 * 4);
+    }
+
+    /// Edge tiles are narrower and shorter than the nominal tile. Indexing them as full
+    /// 256×256 tiles used to punch square transparent notches into the raster border.
+    #[test]
+    fn tiled_edge_chunks_keep_every_border_pixel() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("edge.tif");
+        let (w, h, tw) = (300u32, 280u32, 256u32);
+        let (across, down) = (w.div_ceil(tw), h.div_ceil(tw));
+        let pix = |x: u32, y: u32| ((x * 3 + y * 5) % 200 + 1) as u8;
+        let mut tiles = Vec::new();
+        for ty in 0..down {
+            for tx in 0..across {
+                let mut tile = vec![0u8; (tw * tw) as usize];
+                for y in 0..tw {
+                    for x in 0..tw {
+                        let (ix, iy) = (tx * tw + x, ty * tw + y);
+                        if ix < w && iy < h {
+                            tile[(y * tw + x) as usize] = pix(ix, iy);
+                        }
+                    }
+                }
+                tiles.push(tile);
+            }
+        }
+        {
+            let mut f = File::create(&p).unwrap();
+            let mut enc = tiff::encoder::TiffEncoder::new(&mut f).unwrap();
+            let mut dir = enc.image_directory().unwrap();
+            let mut offsets = Vec::new();
+            let mut counts = Vec::new();
+            for tile in &tiles {
+                offsets.push(dir.write_data(tile.as_slice()).unwrap() as u32);
+                counts.push(tile.len() as u32);
+            }
+            dir.write_tag(Tag::ImageWidth, w).unwrap();
+            dir.write_tag(Tag::ImageLength, h).unwrap();
+            dir.write_tag(Tag::BitsPerSample, 8u16).unwrap();
+            dir.write_tag(Tag::Compression, 1u16).unwrap();
+            dir.write_tag(Tag::PhotometricInterpretation, 1u16).unwrap();
+            dir.write_tag(Tag::SamplesPerPixel, 1u16).unwrap();
+            dir.write_tag(Tag::PlanarConfiguration, 1u16).unwrap();
+            dir.write_tag(Tag::TileWidth, tw).unwrap();
+            dir.write_tag(Tag::TileLength, tw).unwrap();
+            dir.write_tag(Tag::TileOffsets, offsets.as_slice()).unwrap();
+            dir.write_tag(Tag::TileByteCounts, counts.as_slice())
+                .unwrap();
+            dir.finish().unwrap();
+        }
+        std::fs::write(
+            p.with_extension("tfw"),
+            "0.1\n0\n0\n-0.1\n830000.05\n819999.95\n",
+        )
+        .unwrap();
+        let g = GeoTiff::open(&p, true).unwrap();
+        assert!(g.tiled);
+        let win = g.read_window(0, 0, w as usize, h as usize, 1).unwrap();
+        for y in 0..h {
+            for x in 0..w {
+                let o = ((y * w + x) * 4) as usize;
+                let expect = pix(x, y);
+                assert_eq!(
+                    &win[o..o + 4],
+                    &[expect, expect, expect, 255],
+                    "pixel {x},{y}"
+                );
+            }
+        }
+        let (x0, y0, ww, hh) = (250i64, 250i64, 50usize, 30usize);
+        let edge = g.read_window(x0, y0, ww, hh, 1).unwrap();
+        for y in 0..hh {
+            for x in 0..ww {
+                let o = (y * ww + x) * 4;
+                let expect = pix(x0 as u32 + x as u32, y0 as u32 + y as u32);
+                assert_eq!(&edge[o..o + 4], &[expect, expect, expect, 255]);
+            }
+        }
     }
 }

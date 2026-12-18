@@ -7,6 +7,7 @@ mod crop;
 mod geo;
 mod geotiff;
 mod jobs;
+mod lidar;
 mod mbtiles;
 mod net;
 mod quality;

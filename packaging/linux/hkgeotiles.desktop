@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=HKGeotiles Tool
+Comment=Hong Kong GeoTIFF to XYZ and MBTiles converter
+Exec=hkgeotiles
+Icon=hkgeotiles
+Categories=Science;Geography;
+Terminal=false
+StartupNotify=true

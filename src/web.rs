@@ -6,7 +6,7 @@ use crate::jobs::Jobs;
 use crate::mbtiles::Reader;
 use crate::sources::{self, Config};
 use crate::{crop, quality};
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use axum::body::Body;
 use axum::extract::{Path as AxPath, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
@@ -106,6 +106,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/stop", post(stop))
         .route("/api/job", get(job))
         .route("/api/outputs", post(outputs))
+        .route("/api/outputs/open", post(open_output))
         .route("/api/local/scan", post(local_scan))
         .route("/api/fs/list", post(fs_list))
         .route("/api/open", post(open_path))
@@ -152,6 +153,7 @@ async fn state(State(app): St) -> Json<Value> {
     Json(json!({
         "app": "HKGeotiles Tool", "version": env!("CARGO_PKG_VERSION"), "token": app.token,
         "defaults": Config::default(), "attribution": crate::ATTRIBUTION, "os": std::env::consts::OS,
+        "historical": sources::historical_catalog().unwrap_or_default(),
     }))
 }
 
@@ -246,41 +248,62 @@ fn find_files(dir: &Path, exts: &[&str], depth: usize, out: &mut Vec<PathBuf>) {
 /// Register an MBTiles file with the preview tile server and describe it.
 fn register(app: &App, p: &Path) -> Result<Value> {
     let id = tile_id(p);
-    let r = {
+    // Reopen on every output scan. SQLite handles remain attached to the old
+    // inode after atomic MBTiles replacement, so a path-only cache serves stale
+    // tiles after repacking.
+    let r = Arc::new(Reader::open(p)?);
+    {
         let mut t = app.tiles.lock();
-        match t.get(&id) {
-            Some(r) => r.clone(),
-            None => {
-                let r = Arc::new(Reader::open(p)?);
-                t.insert(id.clone(), r.clone());
-                r
-            }
-        }
-    };
+        t.insert(id.clone(), r.clone());
+    }
     let m = std::fs::metadata(p)?;
+    let modified = m.modified().ok();
+    let revision = modified
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| format!("{}-{}", d.as_secs(), d.subsec_nanos()))
+        .unwrap_or_else(|| "unknown".into());
     Ok(json!({
         "id": id, "path": p.display().to_string(), "name": p.file_name().unwrap().to_string_lossy(),
-        "size": m.len(), "modified": m.modified().ok().map(|t| chrono::DateTime::<chrono::Local>::from(t).to_rfc3339()),
-        "metadata": r.metadata, "tiles": format!("/tiles/{id}/{{z}}/{{x}}/{{y}}"),
+        "size": m.len(), "modified": modified.map(|t| chrono::DateTime::<chrono::Local>::from(t).to_rfc3339()),
+        "metadata": r.metadata, "tiles": format!("/tiles/{id}/{{z}}/{{x}}/{{y}}?v={}-{}", m.len(), revision),
     }))
 }
 
 async fn outputs(State(app): St, Json(b): Json<WithConfig>) -> ApiResult {
     let work = b.config.work_dir();
-    let list = blocking(move || {
+    let result = blocking(move || {
+        if !work.exists() {
+            return Ok(json!({
+                "outputs": [], "scanned": 0, "errors": [], "exists": false,
+                "folder": work.display().to_string()
+            }));
+        }
+        if !work.is_dir() {
+            bail!("工作資料夾不是資料夾：{}", work.display());
+        }
         let mut files = vec![];
         find_files(&work, &[".mbtiles"], 0, &mut files);
         files.sort_by_key(|p| {
             std::cmp::Reverse(std::fs::metadata(p).and_then(|m| m.modified()).ok())
         });
-        Ok(files
-            .iter()
-            .take(300)
-            .filter_map(|p| register(&app, p).ok())
-            .collect::<Vec<_>>())
+        let scanned = files.len();
+        let mut outputs = vec![];
+        let mut errors = vec![];
+        for p in files.iter().take(300) {
+            match register(&app, p) {
+                Ok(output) => outputs.push(output),
+                Err(e) => {
+                    errors.push(json!({"path": p.display().to_string(), "error": format!("{e:#}")}))
+                }
+            }
+        }
+        Ok(json!({
+            "outputs": outputs, "scanned": scanned, "errors": errors, "exists": true,
+            "folder": work.display().to_string(), "limited": scanned > 300
+        }))
     })
     .await?;
-    Ok(Json(json!({"outputs": list})))
+    Ok(Json(result))
 }
 
 fn describe_tif(p: &Path, hk80: bool) -> Value {
@@ -314,13 +337,32 @@ fn describe_tif(p: &Path, hk80: bool) -> Value {
     }
 }
 
+async fn open_output(State(app): St, Json(b): Json<PathBody>) -> ApiResult {
+    let path = sources::expand(&b.path);
+    let result = blocking(move || {
+        if path.as_os_str().is_empty() {
+            bail!("請選擇 MBTiles 檔案");
+        }
+        let p = path
+            .canonicalize()
+            .with_context(|| format!("找不到檔案：{}", path.display()))?;
+        let is_mbtiles = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("mbtiles"));
+        if !p.is_file() || !is_mbtiles {
+            bail!("請選擇 .mbtiles 檔案：{}", p.display());
+        }
+        register(&app, &p)
+    })
+    .await?;
+    Ok(Json(result))
+}
+
 async fn local_scan(Json(b): Json<WithConfig>) -> ApiResult {
     let c = b.config;
     let files = blocking(move || {
         let paths = sources::local_paths(&c.local_paths)?;
-        if paths.len() > 2000 {
-            bail!("超過 2000 個 GeoTIFF；請縮小資料夾範圍。");
-        }
         Ok(paths
             .iter()
             .map(|p| describe_tif(p, c.hk80))
@@ -390,16 +432,19 @@ async fn fs_list(Json(b): Json<PathBody>) -> ApiResult {
 
 async fn open_path(Json(b): Json<PathBody>) -> ApiResult {
     let p = sources::expand(&b.path);
-    if !p.exists() {
-        return Err(anyhow!("找不到：{}", p.display()).into());
-    }
-    let target = if p.is_file() {
+    let target = if p.exists() && p.is_file() {
         p.parent().unwrap_or(&p).to_path_buf()
     } else {
         p
     };
-    open::that_detached(&target)?;
-    Ok(Json(json!({"ok": true})))
+    std::fs::create_dir_all(&target)
+        .with_context(|| format!("無法建立資料夾：{}", target.display()))?;
+    let canonical = target.canonicalize().unwrap_or(target);
+    open::that_detached(&canonical)
+        .with_context(|| format!("無法開啟資料夾：{}", canonical.display()))?;
+    Ok(Json(
+        json!({"ok": true, "path": canonical.display().to_string()}),
+    ))
 }
 
 async fn crop_preview(Json(b): Json<PathBody>) -> ApiResult {
@@ -464,6 +509,7 @@ async fn tilejson(State(app): St, AxPath(id): AxPath<String>, headers: HeaderMap
         "maxzoom": m.get("maxzoom").and_then(|v| v.parse::<u8>().ok()).unwrap_or(22),
         "bounds": if bounds.len() == 4 { json!(bounds) } else { Value::Null },
         "format": r.format(),
+        "encoding": m.get("encoding"),
     })))
 }
 
@@ -478,13 +524,16 @@ async fn tile(
         Some(v) => v,
         None => return StatusCode::BAD_REQUEST.into_response(),
     };
-    let fmt = r.format().to_string();
+    if z > 30 || x >= (1u32 << z) || y >= (1u32 << z) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let fmt = r.format().to_ascii_lowercase();
     match tokio::task::spawn_blocking(move || r.tile(z, x, y)).await {
         Ok(Ok(Some(data))) => {
-            let mime = if fmt == "webp" {
-                "image/webp"
-            } else {
-                "image/png"
+            let mime = match fmt.as_str() {
+                "webp" => "image/webp",
+                "jpeg" | "jpg" => "image/jpeg",
+                _ => "image/png",
             };
             (
                 [

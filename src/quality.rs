@@ -96,7 +96,7 @@ pub fn run(c: &Config, ctx: &Ctx) -> Result<String> {
             "app": format!("HK Geotiles Tool {}", env!("CARGO_PKG_VERSION")),
             "tile": [z, x, y], "scheme": "xyz", "crs": "EPSG:3857", "tileSize": 256,
             "sourceLabel": label, "sourceCount": srcs.len(), "intersectingCount": hits.len(),
-            "sourceNames": srcs.iter().map(|s| s.tiff.path.file_name().unwrap().to_string_lossy().to_string()).collect::<Vec<_>>(),
+            "sourceNames": srcs.iter().map(|s| s.path().file_name().unwrap().to_string_lossy().to_string()).collect::<Vec<_>>(),
             "presets": Resampling::ALL.iter().flat_map(|m| SHARPEN.iter().map(move |s| json!({"resampling": m.as_str(), "sharpen": s, "png": format!("{}-{s}.png", m.as_str())}))).collect::<Vec<_>>(),
             "productionUnchanged": true, "downloads": false, "hk80": c.hk80,
         });
