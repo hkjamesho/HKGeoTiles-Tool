@@ -102,6 +102,7 @@ PNG tiles using Mapbox encoding (`height = -10000 + (R×65536 + G×256 + B) / 10
 normal 2D raster layer by default, with the same opacity control as other map
 layers. V5.1.5 adds **2D / Split / 3D** viewing: a synchronized side-by-side 2D
 map and 3D terrain view, with independent pitch, rotation, and height controls.
+V5.1.6 preserves the 3D pitch and camera during movement and output refreshes.
 JPEG and lossy elevation transcoding are intentionally rejected. Z16–Z19 is a useful
 starting range; large areas and high zooms can require substantial download and render
 time.

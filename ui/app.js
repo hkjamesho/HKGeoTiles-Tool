@@ -543,10 +543,13 @@ function outputItem(o) {
   d.onclick = () => { showOverlay(o); $$('#outputs .item').forEach(x => x.classList.remove('active')); d.classList.add('active'); };
   return d;
 }
-function syncMapCamera(from, to, pitch = false) {
+function syncMapCamera(from, to, pitch) {
   if (!from || !to || S.syncingMap) return;
   S.syncingMap = true;
-  to.jumpTo({ center: from.getCenter(), zoom: from.getZoom(), bearing: from.getBearing(), pitch: pitch ? from.getPitch() : 0 });
+  const camera = { center: from.getCenter(), zoom: from.getZoom(), bearing: from.getBearing() };
+  // 2D movement must not flatten the independent 3D terrain camera.
+  if (typeof pitch === 'number') camera.pitch = pitch;
+  to.jumpTo(camera);
   S.syncingMap = false;
 }
 
@@ -611,6 +614,24 @@ function setViewMode(mode, fit = false) {
 function showOverlay(o, fit = true) {
   const m = S.map;
   if (!m) return;
+  // An output scan refreshes metadata and URLs, not the user's terrain camera.
+  // Updating in place avoids initial-pitch flashes and initial-view resets.
+  if (S.overlay?.path === o.path) {
+    const tiles = [location.origin + o.tiles];
+    const apply = target => {
+      if (!target) return;
+      for (const id of ['overlay', 'overlay-dem', 'overlay-image']) {
+        const source = target.getSource(id);
+        if (source) source.tiles = tiles;
+      }
+    };
+    apply(m);
+    apply(S.map3d);
+    S.overlay = o;
+    $('#overlay-name').textContent = o.name;
+    $('#xyz-url').textContent = location.origin + o.tiles;
+    return;
+  }
   // Rebuilding a DEM while its style/tiles are settling can reset the camera.
   // Keep the latest request and apply it once the terrain is stable.
   if (!fit && S.overlay?.path === o.path && (!m.isStyleLoaded() || !m.areTilesLoaded())) {
