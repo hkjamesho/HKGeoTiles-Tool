@@ -2348,6 +2348,7 @@ pub fn run(c: &Config, ctx: &Ctx) -> Result<String> {
     let portal = if c.lidar_batch_gib > 0 {
         Some(crate::lidar::PortalSession::from_token(
             &c.lidar_portal_token,
+            &c.lidar_portal_role,
         )?)
     } else {
         None
