@@ -9,7 +9,7 @@ const S = {
   token: '', defaults: {}, cfg: {}, lang: localStorage.getItem('hkgeotiles.lang') || 'zh',
   catalogs: null, map: null, mode: null, overlay: null, lastSeq: -1, lastState: '', crop: null, indexReq: 0,
   rotating3d: false, rotationFrame: 0, rotationTime: 0,
-  overlayRefreshPending: false,
+  overlayRefreshPending: false, lidarPortalCookie: '', lidarPortalToken: '',
 };
 
 // ---------------------------------------------------------------- i18n
@@ -83,6 +83,10 @@ function onChange(k) {
   if (k === 'lidar_style' && S.cfg.lidar_style === 'terrain-rgb') {
     S.cfg.tile_format = 'png'; S.cfg.export_jpeg = false; S.cfg.export_webp = false; save(); writeAll();
   }
+  if (k === 'lidar_batch_gib') {
+    S.lidarPortalToken = '';
+    $('#lidar-auth-status').textContent = t('尚未授權。', 'Not authorized.');
+  }
   if (k === 'years' && S.cfg.source === 'dop') loadIndex();
   if ((k === 'survey_years' && S.cfg.source === 'survey') || (k === 'old600_years' && S.cfg.source === 'old600')) loadIndex();
   if (k === 'work') scheduleOutputsScan();
@@ -101,6 +105,7 @@ function updateVisibility() {
   $$('[data-show]').forEach(el => { el.hidden = !el.dataset.show.split(' ').includes(src); });
   $$('[data-show-catalog]').forEach(el => { el.hidden = el.dataset.showCatalog !== S.cfg.survey_catalog; });
   $$('[data-show-batch]').forEach(el => { el.hidden = el.dataset.showBatch !== S.cfg.zoom_batch_mode; });
+  $$('[data-show-lidar-batch]').forEach(el => { el.hidden = !(src === 'lidar' && S.cfg.lidar_batch_gib > 0); });
 }
 
 const sheetsKey = () => ({ ortho37: 'ortho_sheets', dop: 'dop_sheets', survey: 'survey_sheets', old600: 'old600_sheets', lidar: 'lidar_sheets' })[S.cfg.source] || (S.cfg.source?.startsWith('ib') ? 'ib_sheets' : null);
@@ -405,8 +410,27 @@ function setPlan(p) {
 
 // ---------------------------------------------------------------- jobs
 async function runAction(action, extra = {}) {
-  await api('/api/run', { action, config: S.cfg, ...extra });
+  const config = { ...S.cfg, lidar_portal_token: S.lidarPortalToken, lidar_portal_role: $('#lidar-role').value };
+  await api('/api/run', { action, config, ...extra });
   S.lastSeq = -1; expandDock(true); poll();
+}
+
+async function newLidarCaptcha() {
+  const j = await api('/api/lidar/captcha', {});
+  S.lidarPortalCookie = j.cookie;
+  const img = $('#lidar-captcha-img');
+  img.src = j.image; img.hidden = false;
+  $('#lidar-captcha-answer').value = '';
+  $('#lidar-auth-status').textContent = t('請輸入圖中的 CAPTCHA。', 'Enter the CAPTCHA shown in the image.');
+}
+
+async function authorizeLidar() {
+  const answer = $('#lidar-captcha-answer').value.trim();
+  if (!S.lidarPortalCookie) await newLidarCaptcha();
+  const j = await api('/api/lidar/authorize', { cookie: S.lidarPortalCookie, role: $('#lidar-role').value, answer });
+  S.lidarPortalToken = j.token;
+  S.lidarPortalCookie = '';
+  $('#lidar-auth-status').textContent = t('已授權；token 只保留於本次程式執行。', 'Authorized; token is kept only for this application run.');
 }
 
 const STATE_TXT = { idle: ['待命', 'Idle'], running: ['執行中', 'Running'], done: ['完成', 'Done'], error: ['錯誤', 'Error'], stopped: ['已停止', 'Stopped'] };
@@ -785,6 +809,8 @@ async function boot() {
   $('#stop').onclick = guard(() => api('/api/stop', {}));
   $('#quality-run').onclick = guard(() => runAction('quality'));
   $('#refresh-index').onclick = guard(() => runAction('refresh'));
+  $('#lidar-captcha-new').onclick = guard(newLidarCaptcha);
+  $('#lidar-authorize').onclick = guard(authorizeLidar);
   $('#local-scan').onclick = guard(localScan);
   $('#outputs-refresh').onclick = guard(loadOutputs);
   $('#open-mbtiles').onclick = guard(() => browse('preview-mbtiles', 'mbtiles'));

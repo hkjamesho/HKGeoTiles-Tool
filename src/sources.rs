@@ -143,6 +143,14 @@ pub struct Config {
     pub lidar_sheets: String,
     pub lidar_bbox: Value,
     pub lidar_style: String,
+    /// Optional authorized CEDD combined downloads, in GiB per batch.
+    pub lidar_batch_gib: u64,
+    #[serde(skip)]
+    pub lidar_portal_cookie: String,
+    #[serde(skip)]
+    pub lidar_portal_token: String,
+    #[serde(skip)]
+    pub lidar_portal_role: String,
     // Local
     pub local_paths: Vec<String>,
     pub local_layout: String,
@@ -221,6 +229,10 @@ impl Default for Config {
             lidar_sheets: String::new(),
             lidar_bbox: Value::Null,
             lidar_style: "hillshade".into(),
+            lidar_batch_gib: 0,
+            lidar_portal_cookie: String::new(),
+            lidar_portal_token: String::new(),
+            lidar_portal_role: "OTH".into(),
             local_paths: vec![],
             local_layout: "auto".into(),
             dop_unknown_variant: "separate".into(),
@@ -252,6 +264,11 @@ impl Config {
         }
         if !matches!(self.lidar_style.as_str(), "hillshade" | "terrain-rgb") {
             bail!("LiDAR 輸出樣式須為 hillshade 或 terrain-rgb");
+        }
+        if self.lidar_batch_gib > 8
+            || (self.source == "lidar" && self.lidar_batch_gib > 0 && self.lidar_batch_gib < 5)
+        {
+            bail!("CEDD 合併下載須為 5–8 GiB，或設為 0 使用逐幅 CSDI 下載");
         }
         if self.source == "lidar"
             && self.lidar_style == "terrain-rgb"
@@ -2328,6 +2345,13 @@ fn publish_tiles(
 pub fn run(c: &Config, ctx: &Ctx) -> Result<String> {
     let work = c.work_dir();
     let _lock = WorkLock::acquire(&work)?;
+    let portal = if c.lidar_batch_gib > 0 {
+        Some(crate::lidar::PortalSession::from_token(
+            &c.lidar_portal_token,
+        )?)
+    } else {
+        None
+    };
     let groups = plans(c, Some(ctx))?;
     let cutlines = load_cutlines(&c.master_cutlines)?;
     let mut outputs = vec![];
@@ -2355,7 +2379,11 @@ pub fn run(c: &Config, ctx: &Ctx) -> Result<String> {
                 )
             } else {
                 let items: Vec<Item> = g.entries.iter().map(|e| e.item.clone()).collect();
-                let (ok, skipped) = net::download_many(&items, &g.cache, c.dl_workers, ctx)?;
+                let (ok, skipped) = if let Some(portal) = &portal {
+                    crate::lidar::download_many(&items, &g.cache, c.lidar_batch_gib, portal, ctx)?
+                } else {
+                    net::download_many(&items, &g.cache, c.dl_workers, ctx)?
+                };
                 let avail: Vec<Item> = ok.iter().map(|(i, _)| i.clone()).collect();
                 let out_base = net::save_report(
                     &g.cache.join("Reports").join(&g.key),
@@ -2962,6 +2990,18 @@ mod tests {
             sources[0].tiff().unwrap().retained_resources_for_test(),
             (0, 0)
         );
+    }
+
+    #[test]
+    fn lidar_authorization_is_not_serialized_into_settings() {
+        let c = Config {
+            lidar_portal_token: "private-session-token".into(),
+            lidar_portal_role: "EDU".into(),
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&c).unwrap();
+        assert!(!json.contains("private-session-token"));
+        assert!(!json.contains("lidar_portal_role"));
     }
 
     #[test]

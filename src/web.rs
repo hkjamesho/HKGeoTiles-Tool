@@ -102,6 +102,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/catalogs", post(catalogs))
         .route("/api/index", post(index_geojson))
         .route("/api/preview", post(preview))
+        .route("/api/lidar/captcha", post(lidar_captcha))
+        .route("/api/lidar/authorize", post(lidar_authorize))
         .route("/api/run", post(run))
         .route("/api/stop", post(stop))
         .route("/api/job", get(job))
@@ -177,6 +179,28 @@ async fn index_geojson(Json(b): Json<WithConfig>) -> ApiResult {
 
 async fn preview(Json(b): Json<WithConfig>) -> ApiResult {
     Ok(Json(blocking(move || sources::preview(&b.config)).await?))
+}
+
+async fn lidar_captcha() -> ApiResult {
+    let (cookie, image) = blocking(crate::lidar::PortalSession::captcha).await?;
+    let image = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, image);
+    Ok(Json(
+        json!({"cookie": cookie, "image": format!("data:image/png;base64,{image}")}),
+    ))
+}
+
+#[derive(Deserialize)]
+struct LidarAuthorization {
+    cookie: String,
+    role: String,
+    answer: String,
+}
+
+async fn lidar_authorize(Json(b): Json<LidarAuthorization>) -> ApiResult {
+    let result =
+        blocking(move || crate::lidar::PortalSession::authorize(&b.cookie, &b.role, &b.answer))
+            .await?;
+    Ok(Json(json!({"token": result.token()})))
 }
 
 async fn run(State(app): St, Json(b): Json<Value>) -> ApiResult {
