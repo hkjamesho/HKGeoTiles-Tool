@@ -163,15 +163,6 @@ impl GeoTiff {
     pub fn open(path: &Path, assume_hk80: bool) -> Result<GeoTiff> {
         let mut d = open_decoder(path)?;
         let (width, height) = d.dimensions()?;
-        if d.find_tag_unsigned::<u16>(Tag::PlanarConfiguration)?
-            .unwrap_or(1)
-            == 2
-        {
-            bail!(
-                "{}: planar-separate TIFFs are not supported",
-                path.display()
-            );
-        }
         let (kind, bits, samples) = match d.colortype()? {
             ColorType::Gray(b) => (PixelKind::Gray, b, 1),
             ColorType::GrayA(b) => (PixelKind::GrayA, b, 2),
@@ -199,6 +190,16 @@ impl GeoTiff {
         };
         if !matches!(bits, 1 | 2 | 4 | 8 | 16) && !(bits == 32 && kind == PixelKind::Gray) {
             bail!("{}: unsupported bit depth {bits}", path.display());
+        }
+        if d.find_tag_unsigned::<u16>(Tag::PlanarConfiguration)?
+            .unwrap_or(1)
+            == 2
+            && !(kind == PixelKind::Gray && bits == 32 && samples == 1)
+        {
+            bail!(
+                "{}: planar-separate colour TIFFs are not supported",
+                path.display()
+            );
         }
         let palette = if kind == PixelKind::Palette {
             let cm = d.get_tag_u16_vec(Tag::ColorMap)?;
@@ -1076,6 +1077,51 @@ mod tests {
                 .iter()
                 .all(|t| t.retained_resources_for_test() == (0, 0))
         );
+    }
+
+    #[test]
+    fn planar_separate_float32_elevation_reads_strips() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("planar-dem.tif");
+        let values: Vec<f32> = (0..16).map(|v| v as f32 * 0.5).collect();
+        {
+            let mut f = File::create(&p).unwrap();
+            let mut enc = tiff::encoder::TiffEncoder::new(&mut f).unwrap();
+            let mut dir = enc.image_directory().unwrap();
+            let mut offsets = Vec::new();
+            let mut counts = Vec::new();
+            for row in 0..2 {
+                let bytes: Vec<u8> = values[row * 8..row * 8 + 8]
+                    .iter()
+                    .flat_map(|v| v.to_le_bytes())
+                    .collect();
+                offsets.push(dir.write_data(bytes.as_slice()).unwrap() as u32);
+                counts.push(bytes.len() as u32);
+            }
+            dir.write_tag(Tag::ImageWidth, 4u32).unwrap();
+            dir.write_tag(Tag::ImageLength, 4u32).unwrap();
+            dir.write_tag(Tag::BitsPerSample, 32u16).unwrap();
+            dir.write_tag(Tag::SampleFormat, 3u16).unwrap();
+            dir.write_tag(Tag::Compression, 1u16).unwrap();
+            dir.write_tag(Tag::PhotometricInterpretation, 1u16).unwrap();
+            dir.write_tag(Tag::SamplesPerPixel, 1u16).unwrap();
+            dir.write_tag(Tag::PlanarConfiguration, 2u16).unwrap();
+            dir.write_tag(Tag::RowsPerStrip, 2u32).unwrap();
+            dir.write_tag(Tag::StripOffsets, offsets.as_slice())
+                .unwrap();
+            dir.write_tag(Tag::StripByteCounts, counts.as_slice())
+                .unwrap();
+            dir.finish().unwrap();
+        }
+        std::fs::write(p.with_extension("tfw"), "1\n0\n0\n-1\n830000.5\n820000.5\n").unwrap();
+        let g = GeoTiff::open(&p, true).unwrap();
+        let rgba = g
+            .read_window_mode(0, 0, 4, 4, 1, ElevationMode::TerrainRgb)
+            .unwrap();
+        for (i, z) in values.into_iter().enumerate() {
+            let px = rgba[i * 4..i * 4 + 4].try_into().unwrap();
+            assert_eq!(decode_terrain_height(px), Some(z));
+        }
     }
 
     #[test]

@@ -93,7 +93,8 @@ the surface including buildings and vegetation, while DTM represents the ground.
 Elevations use HK80 horizontal coordinates and metres above Hong Kong Principal Datum.
 V5.1.2 accepts both iB1000 sheet names and official 1 km grid aliases such as
 `E855N831`. Grid selections expand to every matching 2020 sheet rather than
-assuming a one-to-one mapping.
+assuming a one-to-one mapping. V5.1.3 also supports planar-separate single-band
+Float32 elevation TIFFs, including the 2010 CEDD DTM files.
 
 **Hillshade** produces ordinary raster XYZ/MBTiles. **Terrain-RGB** produces lossless
 PNG tiles using Mapbox encoding (`height = -10000 + (R×65536 + G×256 + B) / 10`) for
