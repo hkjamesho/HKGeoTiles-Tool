@@ -409,6 +409,8 @@ pub struct Entry {
     pub year: String,
     pub date: String,
     pub catalog: String,
+    #[serde(default)]
+    pub grid_aliases: Vec<String>,
     #[serde(skip)]
     pub local: Option<PathBuf>,
 }
@@ -662,6 +664,7 @@ fn dop_entry(year: &str, sheet: String, url: String, index: &BTreeMap<&str, &Dop
         year: year.to_string(),
         date: String::new(),
         catalog: "dop1000".into(),
+        grid_aliases: vec![],
         local: None,
     }
 }
@@ -778,6 +781,7 @@ pub struct IndexRow {
     pub footprint: Option<Footprint>,
     pub catalog: String,
     pub variant: String,
+    pub grid_aliases: Vec<String>,
 }
 
 fn ortho_rows(c: &Config, product: &str) -> Result<Vec<IndexRow>> {
@@ -811,6 +815,7 @@ fn ortho_rows(c: &Config, product: &str) -> Result<Vec<IndexRow>> {
             footprint: Some(fp),
             catalog: product.into(),
             variant: String::new(),
+            grid_aliases: vec![],
         });
     }
     Ok(rows)
@@ -825,6 +830,7 @@ fn filter_rows(rows: Vec<IndexRow>, sheets: &str, bbox: &Value) -> Result<Vec<In
             r.sheet
                 .split(',')
                 .map(|s| s.trim().to_uppercase())
+                .chain(r.grid_aliases.iter().map(|s| s.to_uppercase()))
                 .collect::<Vec<_>>()
         })
         .collect();
@@ -839,6 +845,9 @@ fn filter_rows(rows: Vec<IndexRow>, sheets: &str, bbox: &Value) -> Result<Vec<In
                 || r.sheet
                     .split(',')
                     .any(|s| wanted.contains(&s.trim().to_uppercase()))
+                || r.grid_aliases
+                    .iter()
+                    .any(|s| wanted.contains(&s.to_uppercase()))
         })
         .filter(|r| bbox.is_none_or(|b| geo::ring_intersects_bbox(&r.ring_ll, &b)))
         .collect())
@@ -910,6 +919,7 @@ fn entry_from(r: IndexRow, cache: Option<String>) -> Entry {
         year: r.year,
         date: r.date,
         catalog: r.catalog,
+        grid_aliases: r.grid_aliases,
         local: None,
     }
 }
@@ -934,6 +944,7 @@ fn lidar_index_rows(product: &str) -> Result<Vec<IndexRow>> {
             footprint: Some(r.footprint.clone()),
             catalog: r.product.clone(),
             variant: String::new(),
+            grid_aliases: r.grid_aliases.clone(),
         })
         .collect())
 }
@@ -1042,6 +1053,7 @@ pub fn ib_rows(kind: &str) -> Result<Vec<IndexRow>> {
             footprint: Some(fp),
             catalog: product.into(),
             variant: String::new(),
+            grid_aliases: vec![],
         });
     }
     Ok(rows)
@@ -1269,6 +1281,7 @@ fn normalize_survey(f: &Value, s: &CatalogSpec) -> Result<IndexRow> {
         ring_ll: ring,
         catalog: s.key.into(),
         variant,
+        grid_aliases: vec![],
     })
 }
 
@@ -1807,6 +1820,7 @@ fn plan_historical(c: &Config) -> Result<Vec<Group>> {
             year: String::new(),
             date: String::new(),
             catalog: "historical".into(),
+            grid_aliases: vec![],
             local: None,
         });
         if r.id.starts_with("UrbanTown-") {
@@ -1961,6 +1975,7 @@ fn plan_local(c: &Config) -> Result<Vec<Group>> {
                 year: String::new(),
                 date: String::new(),
                 catalog: "local".into(),
+                grid_aliases: vec![],
                 local: Some(p),
             });
         }
@@ -2110,7 +2125,7 @@ pub fn preview(c: &Config) -> Result<Value> {
             if let Some(r) = &e.ring {
                 let b = geo::bounds_to_merc(geo::Crs::Wgs84, &ring_bounds(r))?;
                 ext = Some(geo::union(ext, &b));
-                feats.push(json!({"type": "Feature", "properties": {"sheet": e.item.sheet, "group": g.name, "year": e.year, "date": e.date}, "geometry": {"type": "Polygon", "coordinates": [r]}}));
+                feats.push(json!({"type": "Feature", "properties": {"sheet": e.item.sheet, "group": g.name, "year": e.year, "date": e.date, "gridAliases": e.grid_aliases}, "geometry": {"type": "Polygon", "coordinates": [r]}}));
             }
         }
         let tiles = ext.map(|b| geo::count_tiles(c.zmin, c.zmax, &b));
@@ -2678,6 +2693,7 @@ pub fn index_geojson(c: &Config) -> Result<Value> {
                         footprint: Some(Footprint::rect(s.bounds)),
                         catalog: "dop1000".into(),
                         variant: String::new(),
+                        grid_aliases: vec![],
                     });
                 }
             }
@@ -2720,7 +2736,7 @@ pub fn index_geojson(c: &Config) -> Result<Value> {
     // Other sources aggregate every year of the same sheet.
     let per_year = matches!(c.source.as_str(), "survey" | "old600");
     let mut agg: BTreeMap<String, (String, Vec<[f64; 2]>, BTreeSet<String>)> = BTreeMap::new();
-    for r in rows {
+    for r in &rows {
         let key = if per_year {
             format!("{}\0{}", r.sheet, r.year)
         } else {
@@ -2740,7 +2756,7 @@ pub fn index_geojson(c: &Config) -> Result<Value> {
     };
     Ok(
         json!({"type": "FeatureCollection", "features": agg.values().map(|(s, r, y)| json!({
-        "type": "Feature", "properties": {"sheet": s, "years": y.iter().cloned().collect::<Vec<_>>().join(",")},
+        "type": "Feature", "properties": {"sheet": s, "years": y.iter().cloned().collect::<Vec<_>>().join(","), "gridAliases": rows.iter().find(|row| row.sheet == *s).map(|row| &row.grid_aliases)},
         "geometry": {"type": "Polygon", "coordinates": [round(r)]}})).collect::<Vec<_>>()}),
     )
 }
@@ -2822,6 +2838,48 @@ mod tests {
         assert_eq!(
             p["groups"][0]["mbtiles"][0],
             "PNG-OLD600-1922-Z12-Z16.mbtiles"
+        );
+    }
+
+    #[test]
+    fn lidar_grid_aliases_select_matching_sheets() {
+        let rows = vec![
+            IndexRow {
+                oid: 1,
+                sheet: "8NE11C".into(),
+                url:
+                    "https://bulkdata.csdi.gov.hk/cedd/lidar/2020dtm/8NE11C(e852n832,e853n833).zip"
+                        .into(),
+                year: "2020".into(),
+                date: String::new(),
+                edition: 0,
+                ring_ll: vec![],
+                footprint: None,
+                catalog: "DTM_2020".into(),
+                variant: String::new(),
+                grid_aliases: vec!["E852N832".into(), "E853N833".into()],
+            },
+            IndexRow {
+                oid: 2,
+                sheet: "8NE11D".into(),
+                url:
+                    "https://bulkdata.csdi.gov.hk/cedd/lidar/2020dtm/8NE11D(e853n832,e854n833).zip"
+                        .into(),
+                year: "2020".into(),
+                date: String::new(),
+                edition: 0,
+                ring_ll: vec![],
+                footprint: None,
+                catalog: "DTM_2020".into(),
+                variant: String::new(),
+                grid_aliases: vec!["E853N833".into(), "E854N833".into()],
+            },
+        ];
+        let hits = filter_rows(rows, "E853N833", &Value::Null).unwrap();
+        assert_eq!(hits.len(), 2);
+        assert!(
+            hits.iter()
+                .all(|r| r.sheet == "8NE11C" || r.sheet == "8NE11D")
         );
     }
 

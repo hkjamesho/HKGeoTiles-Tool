@@ -209,7 +209,10 @@ const yearColor = fallback => ['match',
   ...YEAR_COLORS.flatMap((c, i) => [i, c]),
   fallback,
 ];
-const selectedFilter = () => ['in', ['upcase', ['to-string', ['get', 'sheet']]], ['literal', sheetList()]];
+const selectedFilter = () => ['any',
+  ['in', ['upcase', ['to-string', ['get', 'sheet']]], ['literal', sheetList()]],
+  ['in', ['upcase', ['to-string', ['get', 'gridAliases']]], ['literal', sheetList()]],
+];
 
 function setBasemap() {
   const m = S.map, key = $('#basemap').value;
@@ -263,7 +266,7 @@ function initMap() {
         m.setFilter('index-hover', hover);
         m.setFilter('index-hover-line', hover);
       }
-      const lines = layer === 'local-fill' ? [p.name, p.crs] : [p.sheet, p.group, p.years || p.date || p.year];
+      const lines = layer === 'local-fill' ? [p.name, p.crs] : [p.sheet, p.group, p.years || p.date || p.year, p.gridAliases];
       popup.setLngLat(e.lngLat).setText(lines.filter(Boolean).join(' · ')).addTo(m);
     });
     m.on('mouseleave', layer, () => {

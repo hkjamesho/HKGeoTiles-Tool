@@ -18,6 +18,30 @@ pub struct LidarRow {
     pub product: String,
     pub ring_ll: Vec<[f64; 2]>,
     pub footprint: Footprint,
+    /// Official 1 km grid aliases embedded in the download filename.
+    pub grid_aliases: Vec<String>,
+}
+
+fn grid_aliases(url: &str, filename: &str) -> Result<Vec<String>> {
+    let re = regex::Regex::new(r"(?i)(e\d{3}n\d{3})").unwrap();
+    let mut out: Vec<String> = re
+        .captures_iter(filename)
+        .map(|m| m[1].to_uppercase())
+        .collect();
+    if out.is_empty() {
+        let parsed = url::Url::parse(url)?;
+        let leaf = parsed
+            .path_segments()
+            .and_then(|mut p| p.next_back())
+            .unwrap_or("");
+        out = re
+            .captures_iter(leaf)
+            .map(|m| m[1].to_uppercase())
+            .collect();
+    }
+    out.sort();
+    out.dedup();
+    Ok(out)
 }
 
 fn parse_rows(product: &str, doc: &Value) -> Result<Vec<LidarRow>> {
@@ -50,6 +74,7 @@ fn parse_rows(product: &str, doc: &Value) -> Result<Vec<LidarRow>> {
         let ring_ll: Vec<[f64; 2]> =
             serde_json::from_value(coordinates).with_context(|| format!("{sheet} 索引幾何無效"))?;
         let footprint = Footprint::from_lonlat_ring(&ring_ll)?;
+        let grid_aliases = grid_aliases(&url, p["Filename"].as_str().unwrap_or(""))?;
         rows.push(LidarRow {
             oid: p["OBJECTID_1"].as_i64().unwrap_or(0),
             sheet,
@@ -57,6 +82,7 @@ fn parse_rows(product: &str, doc: &Value) -> Result<Vec<LidarRow>> {
             product: product.into(),
             ring_ll,
             footprint,
+            grid_aliases,
         });
     }
     rows.sort_by(|a, b| (&a.sheet, a.oid).cmp(&(&b.sheet, b.oid)));
@@ -119,5 +145,13 @@ mod tests {
     fn rejects_non_csdi_download_links() {
         let doc = json!({"features":[{"properties":{"TILE_NAME":"A","URL":"https://example.com/a.zip"},"geometry":{"type":"Polygon","coordinates":[]}}]});
         assert!(parse_rows("DSM_2020", &doc).is_err());
+    }
+
+    #[test]
+    fn extracts_official_grid_aliases_from_download_urls() {
+        let url = "https://bulkdata.csdi.gov.hk/cedd/lidar/2020dtm/8NE11C(e852n832,e853n833).zip";
+        assert_eq!(grid_aliases(url, "").unwrap(), ["E852N832", "E853N833"]);
+        let url = "https://bulkdata.csdi.gov.hk/cedd/lidar/2010dtm/e801n807_DTM.zip";
+        assert_eq!(grid_aliases(url, "").unwrap(), ["E801N807"]);
     }
 }

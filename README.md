@@ -91,6 +91,9 @@ sheet footprints and official bulk-download URLs; it does not stream raw LiDAR p
 The downloaded ZIP files contain floating-point elevation GeoTIFFs. DSM represents
 the surface including buildings and vegetation, while DTM represents the ground.
 Elevations use HK80 horizontal coordinates and metres above Hong Kong Principal Datum.
+V5.1.2 accepts both iB1000 sheet names and official 1 km grid aliases such as
+`E855N831`. Grid selections expand to every matching 2020 sheet rather than
+assuming a one-to-one mapping.
 
 **Hillshade** produces ordinary raster XYZ/MBTiles. **Terrain-RGB** produces lossless
 PNG tiles using Mapbox encoding (`height = -10000 + (R×65536 + G×256 + B) / 10`) for
