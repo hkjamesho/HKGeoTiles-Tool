@@ -246,41 +246,6 @@ fn is_zip(b: &[u8]) -> bool {
 
 /// Download `url` to `tmp` (3 attempts, adaptive pacing, HTML error-page detection).
 pub fn fetch_file(url: &str, tmp: &Path, label: &str, ctx: &Ctx, guard: &Guard) -> Result<()> {
-    fetch_file_with_client(client(), url, tmp, label, ctx, guard)
-}
-
-pub fn fetch_file_with_client(
-    http: &reqwest::blocking::Client,
-    url: &str,
-    tmp: &Path,
-    label: &str,
-    ctx: &Ctx,
-    guard: &Guard,
-) -> Result<()> {
-    fetch_file_inner(http, url, tmp, label, ctx, guard, false)
-}
-
-/// Authorized CEDD batches are always ZIP, never bare TIFF or HTML responses.
-pub fn fetch_zip_with_client(
-    http: &reqwest::blocking::Client,
-    url: &str,
-    tmp: &Path,
-    label: &str,
-    ctx: &Ctx,
-    guard: &Guard,
-) -> Result<()> {
-    fetch_file_inner(http, url, tmp, label, ctx, guard, true)
-}
-
-fn fetch_file_inner(
-    http: &reqwest::blocking::Client,
-    url: &str,
-    tmp: &Path,
-    label: &str,
-    ctx: &Ctx,
-    guard: &Guard,
-    zip_only: bool,
-) -> Result<()> {
     let mut last: Option<anyhow::Error> = None;
     for attempt in 1..=3u32 {
         ctx.check()?;
@@ -288,7 +253,7 @@ fn fetch_file_inner(
             return Err(last.unwrap_or(e));
         }
         let res: Result<()> = (|| {
-            let mut r = http
+            let mut r = client()
                 .get(url)
                 .send()
                 .map_err(|e| anyhow!(Transient(format!("{e}"))))?;
@@ -326,9 +291,6 @@ fn fetch_file_inner(
             let mut head = vec![0u8; 16384];
             let n = std::fs::File::open(tmp)?.read(&mut head)?;
             let head = &head[..n];
-            if zip_only && !is_zip(head) {
-                bail!("{label}：CEDD 回傳內容不是 ZIP，可能授權已過期或批次無效");
-            }
             if !is_tiff(head) && !is_zip(head) {
                 let text = String::from_utf8_lossy(head)
                     .trim_start_matches('\u{feff}')
@@ -461,74 +423,6 @@ pub fn extract(raw: &Path, dest: &Path) -> Result<Vec<PathBuf>> {
     Ok(tifs)
 }
 
-/// Extract a CEDD combined archive into the same per-sheet staging layout used
-/// by individual downloads. Unknown sheets and missing selected sheets are fatal.
-pub fn extract_lidar_batch(
-    raw: &Path,
-    selected: &[Item],
-    state: &Path,
-) -> Result<HashMap<String, Vec<PathBuf>>> {
-    let wanted: HashMap<&str, &Item> = selected.iter().map(|i| (i.sheet.as_str(), i)).collect();
-    let mut z = zip::ZipArchive::new(std::fs::File::open(raw)?)?;
-    let mut names = std::collections::HashSet::new();
-    let mut total = 0u64;
-    for i in 0..z.len() {
-        let mut input = z.by_index(i)?;
-        if input.is_dir() {
-            continue;
-        }
-        let path = input.name().replace('\\', "/");
-        let name = path.rsplit('/').next().unwrap_or("").to_string();
-        let stem = name
-            .rsplit_once('.')
-            .map(|x| x.0)
-            .unwrap_or("")
-            .to_uppercase();
-        let Some(item) = wanted.get(stem.as_str()) else {
-            continue;
-        };
-        let ext = name.rsplit('.').next().unwrap_or("").to_lowercase();
-        if name.is_empty()
-            || name.starts_with('.')
-            || !["tif", "tiff", "tfw", "wld", "prj", "xml"].contains(&ext.as_str())
-        {
-            continue;
-        }
-        let key = format!("{}:{name}", item.sheet);
-        if !names.insert(key) {
-            bail!("CEDD 合併 ZIP 內圖幅檔名重複：{name}");
-        }
-        total = total.saturating_add(input.size());
-        if total > 30 * 1024 * 1024 * 1024 {
-            bail!("CEDD 合併 ZIP 解壓超過 30GB 安全上限");
-        }
-        let dest = state.join(&item.sheet).join("extract.partial");
-        std::fs::create_dir_all(&dest)?;
-        let mut out = std::fs::File::create(dest.join(&name))?;
-        std::io::copy(&mut input, &mut out)?;
-    }
-    let mut out = HashMap::new();
-    for item in selected {
-        let stage = state.join(&item.sheet).join("extract.partial");
-        let mut tifs: Vec<PathBuf> = std::fs::read_dir(&stage)
-            .with_context(|| format!("CEDD 合併 ZIP 缺少已選圖幅：{}", item.sheet))?
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| {
-                p.extension().is_some_and(|e| {
-                    e.eq_ignore_ascii_case("tif") || e.eq_ignore_ascii_case("tiff")
-                })
-            })
-            .collect();
-        tifs.sort();
-        if tifs.is_empty() {
-            bail!("CEDD 合併 ZIP 內 {} 沒有 GeoTIFF", item.sheet);
-        }
-        out.insert(item.sheet.clone(), tifs);
-    }
-    Ok(out)
-}
-
 pub fn sha256_file(p: &Path, ctx: &Ctx) -> Result<String> {
     let mut f = std::fs::File::open(p)?;
     let mut h = Sha256::new();
@@ -584,47 +478,6 @@ pub fn safe_sheet(s: &str) -> Result<()> {
     Ok(())
 }
 
-/// Return a verified cached sheet without downloading it. No new lock is needed:
-/// all LiDAR work is one background job and completed markers are immutable.
-pub fn cached_lidar_sheet(
-    sheet: &str,
-    url: &str,
-    base: &Path,
-    ctx: &Ctx,
-) -> Result<Option<Vec<PathBuf>>> {
-    safe_sheet(sheet)?;
-    let state = base.join(".state").join(sheet);
-    let marker = state.join("complete.json");
-    let dest = base.join("geotiff").join(sheet);
-    let originals = base.join("originals");
-    let Ok(m) = std::fs::read(&marker)
-        .map_err(anyhow::Error::from)
-        .and_then(|b| Ok(serde_json::from_slice::<Marker>(&b)?))
-    else {
-        return Ok(None);
-    };
-    let raw = originals.join(&m.raw_name);
-    let paths: Vec<PathBuf> = m.tiffs.iter().map(|n| dest.join(n)).collect();
-    let sizes_ok = paths.iter().all(|p| {
-        std::fs::metadata(p).ok().map(|x| x.len())
-            == m.sizes
-                .get(&p.file_name().unwrap().to_string_lossy().to_string())
-                .copied()
-    });
-    if m.url != url
-        || std::fs::metadata(&raw).map(|x| x.len()).ok() != Some(m.raw_size)
-        || !sizes_ok
-    {
-        return Ok(None);
-    }
-    ctx.log(&format!("校驗快取 SHA-256：{sheet}"));
-    if m.sha256 != cache_hashes(&raw, &dest, ctx)? {
-        bail!("本機快取 SHA-256 不符：{sheet}；保留檔案並停止，請核對或另用新工作資料夾");
-    }
-    ctx.log(&format!("使用已驗證本機快取：{sheet}（不重新下載）"));
-    Ok(Some(paths))
-}
-
 /// Cached download: `{base}/.state/{sheet}/complete.json`, `originals/`, `geotiff/{sheet}/`.
 pub fn download(
     sheet: &str,
@@ -634,9 +487,6 @@ pub fn download(
     guards: &Guards,
 ) -> Result<Vec<PathBuf>> {
     safe_sheet(sheet)?;
-    if let Some(paths) = cached_lidar_sheet(sheet, url, base, ctx)? {
-        return Ok(paths);
-    }
     let state = base.join(".state").join(sheet);
     std::fs::create_dir_all(&state)?;
     let lock = std::fs::OpenOptions::new()
@@ -649,6 +499,31 @@ pub fn download(
     let marker = state.join("complete.json");
     let dest = base.join("geotiff").join(sheet);
     let originals = base.join("originals");
+    if let Ok(m) = std::fs::read(&marker)
+        .map_err(anyhow::Error::from)
+        .and_then(|b| Ok(serde_json::from_slice::<Marker>(&b)?))
+    {
+        let raw = originals.join(&m.raw_name);
+        let paths: Vec<PathBuf> = m.tiffs.iter().map(|n| dest.join(n)).collect();
+        let sizes_ok = paths.iter().all(|p| {
+            std::fs::metadata(p).ok().map(|x| x.len())
+                == m.sizes
+                    .get(&p.file_name().unwrap().to_string_lossy().to_string())
+                    .copied()
+        });
+        if m.url == url
+            && std::fs::metadata(&raw).map(|x| x.len()).ok() == Some(m.raw_size)
+            && sizes_ok
+        {
+            ctx.log(&format!("校驗快取 SHA-256：{sheet}"));
+            let actual = cache_hashes(&raw, &dest, ctx)?;
+            if m.sha256 != actual {
+                bail!("本機快取 SHA-256 不符：{sheet}；保留檔案並停止，請核對或另用新工作資料夾");
+            }
+            ctx.log(&format!("使用已驗證本機快取：{sheet}（不重新下載）"));
+            return Ok(paths);
+        }
+    }
     std::fs::create_dir_all(&originals)?;
     let tmp = state.join("download.partial");
     ctx.log(&format!("下載 {sheet}"));
@@ -692,98 +567,6 @@ pub fn download(
         raw_name,
         raw_size: std::fs::metadata(&raw)?.len(),
         tiffs: paths
-            .iter()
-            .map(|p| p.file_name().unwrap().to_string_lossy().into())
-            .collect(),
-        sizes,
-        sha256: cache_hashes(&raw, &dest, ctx)?,
-    };
-    std::fs::write(&marker, serde_json::to_vec_pretty(&m)?)?;
-    Ok(m.tiffs.iter().map(|n| dest.join(n)).collect())
-}
-
-/// Cache an already extracted sheet from a combined CEDD archive. Its original
-/// individual CSDI URL remains the cache key, so later runs can validate it.
-pub fn import_lidar_sheet(
-    sheet: &str,
-    url: &str,
-    base: &Path,
-    stage: &Path,
-    tiffs: &[PathBuf],
-    batch: &Path,
-    ctx: &Ctx,
-) -> Result<Vec<PathBuf>> {
-    safe_sheet(sheet)?;
-    let state = base.join(".state").join(sheet);
-    std::fs::create_dir_all(&state)?;
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(state.join(".download.lock"))?;
-    fs4::fs_std::FileExt::try_lock_exclusive(&lock)
-        .map_err(|_| anyhow!("此圖幅正在由另一個工作下載：{sheet}"))?;
-    let dest = base.join("geotiff").join(sheet);
-    let originals = base.join("originals");
-    let marker = state.join("complete.json");
-    if let Ok(m) = std::fs::read(&marker)
-        .map_err(anyhow::Error::from)
-        .and_then(|b| Ok(serde_json::from_slice::<Marker>(&b)?))
-    {
-        let raw = originals.join(&m.raw_name);
-        if m.url == url && std::fs::metadata(&raw).map(|x| x.len()).ok() == Some(m.raw_size) {
-            let paths: Vec<PathBuf> = m.tiffs.iter().map(|n| dest.join(n)).collect();
-            if paths.iter().all(|p| {
-                std::fs::metadata(p).ok().map(|x| x.len())
-                    == m.sizes
-                        .get(&p.file_name().unwrap().to_string_lossy().to_string())
-                        .copied()
-            }) {
-                if m.sha256 == cache_hashes(&raw, &dest, ctx)? {
-                    ctx.log(&format!("使用已驗證本機快取：{sheet}（不重新下載）"));
-                    return Ok(paths);
-                }
-                bail!("本機快取 SHA-256 不符：{sheet}；保留檔案並停止，請核對或另用新工作資料夾");
-            }
-        }
-    }
-    for p in tiffs {
-        let g = crate::geotiff::GeoTiff::open(p, true)?;
-        if !g.is_elevation() {
-            bail!("{sheet} 不是 Float32 高程 GeoTIFF");
-        }
-        ctx.log(&format!(
-            "已讀取 TIFF：{}，{}×{}",
-            p.file_name().unwrap().to_string_lossy(),
-            g.width,
-            g.height
-        ));
-    }
-    let sizes: HashMap<String, u64> = tiffs
-        .iter()
-        .map(|p| {
-            (
-                p.file_name().unwrap().to_string_lossy().into(),
-                std::fs::metadata(p).map(|m| m.len()).unwrap_or(0),
-            )
-        })
-        .collect();
-    let _ = std::fs::remove_file(&marker);
-    let _ = std::fs::remove_dir_all(&dest);
-    std::fs::create_dir_all(dest.parent().unwrap())?;
-    std::fs::rename(stage, &dest)?;
-    std::fs::create_dir_all(&originals)?;
-    // A small pointer avoids keeping an additional 5–8 GB archive copy per sheet.
-    let raw_name = format!("{sheet}.zip-source.json");
-    let raw = originals.join(&raw_name);
-    let source =
-        serde_json::to_vec_pretty(&json!({"batch": batch.display().to_string(), "sheet": sheet}))?;
-    std::fs::write(&raw, &source)?;
-    let m = Marker {
-        url: url.into(),
-        raw_name,
-        raw_size: source.len() as u64,
-        tiffs: tiffs
             .iter()
             .map(|p| p.file_name().unwrap().to_string_lossy().into())
             .collect(),
@@ -947,33 +730,5 @@ mod tests {
         let t = extract(&zp, &dir.path().join("o2")).unwrap();
         assert_eq!(t.len(), 1);
         assert!(!dir.path().join("o2/readme.exe").exists());
-    }
-
-    #[test]
-    fn combined_lidar_zip_extracts_selected_sheets_and_requires_all() {
-        let dir = tempfile::tempdir().unwrap();
-        let raw = dir.path().join("batch.zip");
-        {
-            let mut z = zip::ZipWriter::new(std::fs::File::create(&raw).unwrap());
-            let o: zip::write::SimpleFileOptions = Default::default();
-            z.start_file("nested/10-NE-11A.tif", o).unwrap();
-            z.write_all(b"II*\0").unwrap();
-            z.start_file("10-NE-11A.tfw", o).unwrap();
-            z.write_all(b"1\n0\n0\n-1\n0\n0\n").unwrap();
-            z.start_file("unrelated.tif", o).unwrap();
-            z.write_all(b"not selected").unwrap();
-            z.finish().unwrap();
-        }
-        let item = Item {
-            id: "a".into(),
-            sheet: "10-NE-11A".into(),
-            url: "https://bulkdata.csdi.gov.hk/cedd/lidar/2020dtm/a.zip".into(),
-            cache: None,
-        };
-        let got = extract_lidar_batch(&raw, std::slice::from_ref(&item), dir.path()).unwrap();
-        assert_eq!(got["10-NE-11A"].len(), 1);
-        assert!(!dir.path().join("unrelated").exists());
-        let missing = Item { sheet: "10-NE-11B".into(), ..item };
-        assert!(extract_lidar_batch(&raw, &[missing], dir.path()).is_err());
     }
 }

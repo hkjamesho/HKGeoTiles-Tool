@@ -92,14 +92,6 @@ The downloaded ZIP files contain floating-point elevation GeoTIFFs. DSM represen
 the surface including buildings and vegetation, while DTM represents the ground.
 Elevations use HK80 horizontal coordinates and metres above Hong Kong Principal Datum.
 
-V5.2.0 adds optional **CEDD combined download** batches of approximately **5–8 GiB**.
-Select the batch size in the LiDAR source settings and complete the CEDD CAPTCHA
-authorization. One authorized ZIP is downloaded at a time and extracted into the
-existing per-sheet cache. Authorization tokens remain in memory and are not saved
-or exported with job settings. The default remains individual CSDI downloads, and
-a failed combined batch falls back to that source. Actual batch sizes depend on
-CEDD's file-size estimates; the portal's 10 GB order ceiling still applies.
-
 **Hillshade** produces ordinary raster XYZ/MBTiles. **Terrain-RGB** produces lossless
 PNG tiles using Mapbox encoding (`height = -10000 + (R×65536 + G×256 + B) / 10`) for
 `raster-dem` clients such as MapLibre. Open a Terrain-RGB MBTiles output and enable

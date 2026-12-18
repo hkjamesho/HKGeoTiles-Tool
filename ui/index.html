@@ -179,14 +179,6 @@
       </div>
       <label class="field"><span data-t="指定圖幅（地圖點選或輸入）|Sheets (click map or type)"></span><input data-k="lidar_sheets" data-sheets></label>
       <label class="field bbox"><span data-t="WGS84 範圍（可留空）|WGS84 bbox (optional)"></span><span class="inline"><input data-k="lidar_bbox" data-bbox placeholder="west,south,east,north"><button class="ghost draw" type="button" data-t="畫框|Draw"></button></span></label>
-      <label class="field"><span data-t="CEDD 合併下載|CEDD combined download"></span><select data-k="lidar_batch_gib" data-num><option value="0" data-t="關閉 · 逐幅 CSDI|Off · individual CSDI files"></option><option value="5" data-t="每批約 5 GiB|About 5 GiB per batch"></option><option value="6" data-t="每批約 6 GiB|About 6 GiB per batch"></option><option value="7" data-t="每批約 7 GiB|About 7 GiB per batch"></option><option value="8" data-t="每批約 8 GiB|About 8 GiB per batch"></option></select></label>
-      <p class="hint" data-t="合併下載需完成 CEDD CAPTCHA；每批一個 ZIP，授權 token 不會儲存或匯出。失敗時改用官方逐幅下載。|Combined downloads require CEDD CAPTCHA authorization. One ZIP per batch; authorization tokens are never saved or exported. Individual CSDI downloads are used if a batch fails."></p>
-      <div data-show-lidar-batch>
-        <div class="row2"><label class="field"><span data-t="使用者類型|User type"></span><select id="lidar-role"><option value="OTH" data-t="其他非政府／私人|Other non-government / private"></option><option value="EDU" data-t="學術／教育|Academic / educational"></option><option value="CON" data-t="政府顧問／承辦商|Government consultant / contractor"></option><option value="GOV" data-t="政府部門|Government bureau / department"></option></select></label>
-          <div class="field"><span data-t="CEDD CAPTCHA|CEDD CAPTCHA"></span><span class="inline"><img id="lidar-captcha-img" alt="CAPTCHA" hidden><button type="button" class="ghost" id="lidar-captcha-new" data-t="取得 CAPTCHA|Get CAPTCHA"></button></span></div></div>
-        <label class="field"><span data-t="CAPTCHA 答案|CAPTCHA answer"></span><span class="inline"><input id="lidar-captcha-answer" autocomplete="off" maxlength="32"><button type="button" class="ghost" id="lidar-authorize" data-t="授權|Authorize"></button></span></label>
-        <p class="hint" id="lidar-auth-status" data-t="尚未授權。|Not authorized."></p>
-      </div>
       <p class="hint" data-t="WFS 提供圖幅範圍與下載網址；程式下載 ZIP 內的 Float32 高程 GeoTIFF。DSM 含建築及地表物，DTM 為地面。Terrain-RGB 只支援 PNG；建議 Z16–Z19，原始高程以香港主水平基準米計。|The WFS supplies sheet footprints and download URLs; each ZIP contains a Float32 elevation GeoTIFF. DSM includes buildings and surface objects; DTM represents the ground. Terrain-RGB requires PNG; Z16–Z19 is recommended. Elevations are in metres above Hong Kong Principal Datum."></p>
     </div>
 
