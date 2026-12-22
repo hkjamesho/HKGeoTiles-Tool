@@ -225,7 +225,7 @@ fn tile_id(p: &Path) -> String {
 }
 
 fn find_files(dir: &Path, exts: &[&str], depth: usize, out: &mut Vec<PathBuf>) {
-    if depth > 8 || out.len() > 5000 {
+    if depth > 8 || out.len() > crate::sources::MAX_LOCAL_TIFFS {
         return;
     }
     let Ok(rd) = std::fs::read_dir(dir) else {

@@ -51,3 +51,7 @@ tempfile = "3"
 lto = "thin"
 codegen-units = 4
 strip = true
+
+# Accept TIFF LZW streams that contain every declared pixel but omit the EOI code.
+[patch.crates-io]
+tiff = { path = "vendor/tiff" }

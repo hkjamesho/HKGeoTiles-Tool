@@ -34,7 +34,7 @@ V5.1.1 updates the macOS app launcher to explicitly open
 server cannot start. There is no separate desktop window; the interface opens
 in your browser.
 
-Local GeoTIFF mode accepts up to **5,000 files** for discovery, map previews,
+Local GeoTIFF mode accepts up to **10,000 files** for discovery, map previews,
 quality tests, and processing. Files are inspected sequentially without keeping
 all TIFF handles open. Merged rendering processes one GeoTIFF at a time while
 using tile workers within the current source. Large HTML lists are shortened for

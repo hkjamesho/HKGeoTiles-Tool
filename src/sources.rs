@@ -1834,7 +1834,7 @@ fn plan_historical(c: &Config) -> Result<Vec<Group>> {
 
 // ----- Local GeoTIFFs ---------------------------------------------------------------------
 
-pub const MAX_LOCAL_TIFFS: usize = 5000;
+pub const MAX_LOCAL_TIFFS: usize = 10000;
 
 pub fn local_paths(inputs: &[String]) -> Result<Vec<PathBuf>> {
     let mut out = BTreeSet::new();
@@ -2984,7 +2984,7 @@ mod tests {
     }
 
     #[test]
-    fn local_preview_and_quality_accept_5000_geotiffs() {
+    fn local_preview_and_quality_accept_10000_geotiffs() {
         let dir = tempfile::tempdir().unwrap();
         for i in 0..MAX_LOCAL_TIFFS {
             let p = dir.path().join(format!("{i:04}.tif"));
@@ -3023,7 +3023,7 @@ mod tests {
     }
 
     #[test]
-    fn local_discovery_accepts_5000_and_rejects_more() {
+    fn local_discovery_accepts_10000_and_rejects_more() {
         let dir = tempfile::tempdir().unwrap();
         for i in 0..MAX_LOCAL_TIFFS {
             std::fs::write(dir.path().join(format!("{i:04}.tif")), b"").unwrap();

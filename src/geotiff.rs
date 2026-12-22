@@ -1071,7 +1071,7 @@ mod tests {
         let sources: Vec<GeoTiff> = (0..crate::sources::MAX_LOCAL_TIFFS)
             .map(|_| GeoTiff::open(&p, true).unwrap())
             .collect();
-        assert_eq!(sources.len(), 5000);
+        assert_eq!(sources.len(), crate::sources::MAX_LOCAL_TIFFS);
         assert!(
             sources
                 .iter()
