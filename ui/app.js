@@ -467,6 +467,76 @@ function expandDock(open) {
 // ---------------------------------------------------------------- outputs / overlay
 let outputsTimer = null;
 let outputsScanning = false;
+async function loadManagedFiles(path = $('#manage-dir').value || S.cfg.work) {
+  const result = await api('/api/manage/list', { path });
+  $('#manage-dir').value = result.path;
+  const items = $('#manage-items');
+  if (!result.items.length) {
+    items.innerHTML = `<div class="manage-empty">${t('沒有 MBTiles、GeoTIFF 或子資料夾', 'No MBTiles, GeoTIFFs, or subfolders')}</div>`;
+  } else {
+    items.replaceChildren(...result.items.map(item => manageRow(item, false)));
+  }
+  const trash = $('#manage-trash');
+  if (!result.trash.length) {
+    trash.innerHTML = `<div class="manage-empty">${t('垃圾箱是空的', 'Trash is empty')}</div>`;
+  } else {
+    trash.replaceChildren(...result.trash.map(item => manageRow(item, true)));
+  }
+}
+
+function manageRow(item, trashed) {
+  const row = document.createElement('div');
+  row.className = 'manage-row';
+  const label = document.createElement('span');
+  label.className = 'manage-name';
+  label.textContent = `${item.directory ? '▰ ' : '▧ '}${item.name}`;
+  const size = document.createElement('span');
+  size.className = 'manage-size';
+  size.textContent = item.size == null ? '' : fmtBytes(item.size);
+  row.append(label, size);
+  const actions = document.createElement('span');
+  actions.className = 'manage-actions';
+  if (trashed) {
+    const restore = document.createElement('button');
+    restore.type = 'button';
+    restore.className = 'ghost';
+    restore.textContent = t('還原', 'Restore');
+    restore.onclick = guard(async () => {
+      await api('/api/manage/restore', { path: item.path });
+      await loadManagedFiles();
+      await loadOutputs();
+      toast(t('已還原', 'Restored'));
+    });
+    actions.append(restore);
+  } else {
+    if (item.directory) {
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'ghost';
+      open.textContent = t('開啟', 'Open');
+      open.onclick = guard(() => loadManagedFiles(item.path));
+      actions.append(open);
+    }
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'danger';
+    remove.textContent = t('刪除', 'Delete');
+    remove.onclick = guard(async () => {
+      const message = item.directory
+        ? t(`將整個資料夾「${item.name}」移至可還原垃圾箱？`, `Move the entire folder “${item.name}” to recoverable trash?`)
+        : t(`將「${item.name}」移至可還原垃圾箱？`, `Move “${item.name}” to recoverable trash?`);
+      if (!confirm(message)) return;
+      await api('/api/manage/delete', { path: item.path });
+      await loadManagedFiles();
+      await loadOutputs();
+      toast(t('已移至垃圾箱', 'Moved to trash'));
+    });
+    actions.append(remove);
+  }
+  row.append(actions);
+  return row;
+}
+
 function scheduleOutputsScan(delay = 250) {
   clearTimeout(outputsTimer);
   outputsTimer = setTimeout(() => guard(loadOutputs)(), delay);
@@ -486,6 +556,8 @@ async function loadOutputs() {
   const outputs = mergeOpened(j.outputs);
   if (!outputs.length) {
     if (S.overlay) removeOverlay();
+    renderServiceLayers([]);
+    guard(loadServerStatus)();
     renderServiceLayers([]);
     const message = !j.exists
       ? t(`資料夾尚未建立：${j.folder}`, `Folder does not exist yet: ${j.folder}`)
@@ -510,27 +582,67 @@ async function loadOutputs() {
     notices.push(notice);
   }
   renderServiceLayers(outputs);
+  guard(loadServerStatus)();
   list.replaceChildren(...notices, ...outputs.map(outputItem));
+}
+
+function serviceEndpoint(parent, label, path) {
+  const row = document.createElement('div');
+  row.className = 'service-endpoint';
+  const kind = document.createElement('b');
+  kind.textContent = label;
+  const url = location.origin + path;
+  const link = document.createElement('a');
+  link.href = url;
+  link.target = '_blank';
+  link.rel = 'noopener';
+  link.textContent = url;
+  const copy = document.createElement('button');
+  copy.type = 'button';
+  copy.className = 'ghost copy-endpoint';
+  copy.textContent = t('複製', 'Copy');
+  copy.title = t('複製服務端點', 'Copy service endpoint');
+  copy.onclick = async event => {
+    event.stopPropagation();
+    try {
+      await navigator.clipboard.writeText(url);
+      toast(t(`已複製 ${label}`, `Copied ${label}`));
+    } catch {
+      toast(t('無法存取剪貼簿', 'Clipboard access failed'), true);
+    }
+  };
+  row.append(kind, link, copy);
+  parent.append(row);
+}
+
+async function loadServerStatus() {
+  const status = await api('/api/server/status');
+  const box = $('#server-status');
+  box.dataset.state = status.status;
+  const state = document.createElement('b');
+  state.textContent = status.status === 'online' ? t('在線', 'Online') : t('離線', 'Offline');
+  const detail = document.createElement('span');
+  detail.textContent = `v${status.version} · ${status.registered_layers} ${t('個圖層', 'layers')}`;
+  box.replaceChildren(state, detail);
 }
 
 function renderServiceLayers(outputs) {
   const list = $('#service-layers');
+  const global = $('#service-global');
+  global.replaceChildren();
+  serviceEndpoint(global, 'WMTS', '/geoserver/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetCapabilities');
+  serviceEndpoint(global, 'WMS', '/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities');
+  serviceEndpoint(global, 'WFS', '/geoserver/ows?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0');
   list.replaceChildren(...outputs.map(output => {
     const row = document.createElement('div');
     row.className = 'service-layer';
     const title = document.createElement('b');
     title.textContent = output.name;
-    const wmts = document.createElement('a');
-    wmts.href = output.wmts;
-    wmts.target = '_blank';
-    wmts.rel = 'noopener';
-    wmts.textContent = t('WMTS 圖磚範本', 'WMTS tile template');
-    const wfs = document.createElement('a');
-    wfs.href = output.wfs;
-    wfs.target = '_blank';
-    wfs.rel = 'noopener';
-    wfs.textContent = t('WFS 圖層範圍', 'WFS layer footprint');
-    row.append(title, wmts, wfs);
+    row.append(title);
+    serviceEndpoint(row, 'XYZ', output.xyz);
+    serviceEndpoint(row, 'WMTS', output.wmts);
+    serviceEndpoint(row, 'WMS', output.wms + `&LAYERS=${encodeURIComponent(output.id)}&CRS=EPSG:3857&BBOX=-20037508,-20037508,20037508,20037508&WIDTH=512&HEIGHT=512&FORMAT=image/png`);
+    serviceEndpoint(row, 'WFS', output.wfs);
     return row;
   }));
   if (!outputs.length) {
@@ -567,13 +679,19 @@ function outputItem(o) {
   d.className = 'item' + (S.overlay?.path === o.path ? ' active' : '');
   d.dataset.path = o.path;
   const m = o.metadata;
-  d.innerHTML = `<div class="grow"><div><b></b></div><div class="meta"></div></div><a class="download" download></a>`;
+  d.innerHTML = `<div class="grow"><div><b></b></div><div class="meta"></div></div><span class="download-actions"><a class="download raw" download></a><a class="download gzip" download></a></span>`;
   d.querySelector('b').textContent = o.name;
   d.querySelector('.meta').textContent = `Z${m.minzoom}–Z${m.maxzoom} · ${(m.format || 'png').toUpperCase()} · ${fmtBytes(o.size)} · ${m.hk_geotiles_resampling || ''}/${m.hk_geotiles_sharpen || ''} · ${o.path}`;
-  const download = d.querySelector('.download');
-  download.href = o.download;
-  download.textContent = t('下載', 'Download');
-  download.onclick = e => e.stopPropagation();
+  const raw = d.querySelector('.download.raw');
+  raw.href = o.download;
+  raw.textContent = t('原始', 'Raw');
+  raw.title = t('下載未壓縮 MBTiles', 'Download uncompressed MBTiles');
+  raw.onclick = e => e.stopPropagation();
+  const gzip = d.querySelector('.download.gzip');
+  gzip.href = o.download_gzip;
+  gzip.textContent = 'GZIP';
+  gzip.title = t('下載 gzip 壓縮 MBTiles（.gz）', 'Download gzip-compressed MBTiles (.gz)');
+  gzip.onclick = e => e.stopPropagation();
   d.onclick = () => { showOverlay(o); $$('#outputs .item').forEach(x => x.classList.remove('active')); d.classList.add('active'); };
   return d;
 }
@@ -818,7 +936,10 @@ function pickPath(p) {
     return guard(openMbtiles)(p);
   }
   const tg = Browser.target;
-  if (tg.startsWith('#')) $(tg).value = p;
+  if (tg.startsWith('#')) {
+    $(tg).value = p;
+    if (tg === '#manage-dir') guard(() => loadManagedFiles(p))();
+  }
   else if (Browser.mode === 'append') { const v = [...(S.cfg[tg] || [])]; if (!v.includes(p)) v.push(p); setCfg(tg, v, { write: true }); }
   else setCfg(tg, p, { write: true });
   $('#browser').close();
@@ -913,10 +1034,13 @@ async function bootWorkspace() {
   $('#refresh-index').onclick = guard(() => runAction('refresh'));
   $('#local-scan').onclick = guard(localScan);
   $('#outputs-refresh').onclick = guard(loadOutputs);
-  $('#wmts-capabilities').href = '/geoserver/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetCapabilities';
-  $('#wmts-capabilities').textContent = location.origin + $('#wmts-capabilities').getAttribute('href');
-  $('#wfs-capabilities').href = '/geoserver/ows?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0';
-  $('#wfs-capabilities').textContent = location.origin + $('#wfs-capabilities').getAttribute('href');
+  $('#manage-dir').value = S.cfg.work;
+  $('#manage-dir').addEventListener('change', guard(() => loadManagedFiles()));
+  $('#manage-refresh').onclick = guard(() => loadManagedFiles());
+  $('#manage-up').onclick = guard(() => {
+    const parent = $('#manage-dir').value.replace(/[\\/][^\\/]+$/, '');
+    if (parent) return loadManagedFiles(parent);
+  });
   $('#open-mbtiles').onclick = guard(() => browse('preview-mbtiles', 'mbtiles'));
   $('#open-work').onclick = guard(async () => {
     const opened = await api('/api/open', { path: S.cfg.work });
@@ -963,9 +1087,12 @@ async function bootWorkspace() {
   initMap();
   guard(loadCatalogs)();
   guard(loadOutputs)();
+  guard(loadManagedFiles)();
+  guard(loadServerStatus)();
   setInterval(() => {
     if ($('.tabs button[data-tab="output"]')?.classList.contains('active')) guard(loadOutputs)();
   }, 5000);
+  setInterval(() => guard(loadServerStatus)(), 15000);
   poll();
 }
 

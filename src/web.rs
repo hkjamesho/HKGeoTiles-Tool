@@ -7,6 +7,7 @@ use crate::mbtiles::Reader;
 use crate::sources::{self, Config};
 use crate::{crop, quality};
 use anyhow::{Context, Result, anyhow, bail};
+use async_compression::tokio::bufread::GzipEncoder;
 use axum::body::Body;
 use axum::extract::{Path as AxPath, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
@@ -14,6 +15,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use image::{DynamicImage, ImageFormat, RgbaImage, imageops};
 use parking_lot::Mutex;
 use rust_embed::RustEmbed;
 use serde::Deserialize;
@@ -124,11 +126,16 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/run", post(run))
         .route("/api/stop", post(stop))
         .route("/api/job", get(job))
+        .route("/api/server/status", get(server_status))
         .route("/api/outputs", post(outputs))
         .route("/api/outputs/open", post(open_output))
         .route("/api/outputs/{id}/download", get(download_output))
+        .route("/api/outputs/{id}/download-gzip", get(download_output_gzip))
         .route("/api/local/scan", post(local_scan))
         .route("/api/fs/list", post(fs_list))
+        .route("/api/manage/list", post(manage_list))
+        .route("/api/manage/delete", post(manage_delete))
+        .route("/api/manage/restore", post(manage_restore))
         .route("/api/open", post(open_path))
         .route("/api/crop/preview", post(crop_preview))
         .route("/api/crop/suggest", post(crop_suggest))
@@ -137,6 +144,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/tiles/{id}/{z}/{x}/{y}", get(tile))
         .route("/wmts", get(wmts))
         .route("/geoserver/gwc/service/wmts", get(wmts))
+        .route("/wms", get(wms))
+        .route("/geoserver/wms", get(wms))
         .route("/wfs", get(wfs))
         .route("/geoserver/ows", get(ows))
         .layer(middleware::from_fn_with_state(app.clone(), guard))
@@ -343,6 +352,15 @@ async fn job(State(app): St) -> Json<Value> {
     Json(serde_json::to_value(app.jobs.status()).unwrap_or_default())
 }
 
+async fn server_status(State(app): St) -> Json<Value> {
+    Json(json!({
+        "status": "online",
+        "version": env!("CARGO_PKG_VERSION"),
+        "registered_layers": app.tiles.lock().len(),
+        "job": serde_json::to_value(app.jobs.status()).unwrap_or_default(),
+    }))
+}
+
 fn tile_id(p: &Path) -> String {
     hex::encode(&Sha256::digest(p.display().to_string().as_bytes())[..8])
 }
@@ -394,18 +412,37 @@ fn register(app: &App, p: &Path) -> Result<Value> {
         "id": id, "path": p.display().to_string(), "name": p.file_name().unwrap().to_string_lossy(),
         "size": m.len(), "modified": modified.map(|t| chrono::DateTime::<chrono::Local>::from(t).to_rfc3339()),
         "metadata": r.metadata, "tiles": format!("/tiles/{id}/{{z}}/{{x}}/{{y}}?v={}-{}", m.len(), revision),
+        "xyz": format!("/tiles/{id}/{{z}}/{{x}}/{{y}}"),
         "download": format!("/api/outputs/{id}/download"),
+        "download_gzip": format!("/api/outputs/{id}/download-gzip"),
         "wmts": format!("/geoserver/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER={id}&STYLE=default&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={{TileMatrix}}&TILEROW={{TileRow}}&TILECOL={{TileCol}}&FORMAT={wmts_format}"),
+        "wms": "/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap",
         "wfs": "/geoserver/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=hkgeotiles:tile_layers&outputFormat=application/json",
     }))
 }
 
 async fn download_output(State(app): St, AxPath(id): AxPath<String>) -> ApiResult<Response> {
+    download_response(&app, &id, false).await
+}
+
+async fn download_output_gzip(State(app): St, AxPath(id): AxPath<String>) -> ApiResult<Response> {
+    download_response(&app, &id, true).await
+}
+
+async fn download_response(app: &App, id: &str, gzip: bool) -> ApiResult<Response> {
     let reader = reader(&app, &id).ok_or_else(|| anyhow!("unknown output"))?;
     let path = reader.path().to_path_buf();
     let file = tokio::fs::File::open(&path).await?;
     let size = file.metadata().await?.len();
-    let stream = tokio_util::io::ReaderStream::new(tokio::io::BufReader::new(file));
+    let body = if gzip {
+        Body::from_stream(tokio_util::io::ReaderStream::new(GzipEncoder::new(
+            tokio::io::BufReader::new(file),
+        )))
+    } else {
+        Body::from_stream(tokio_util::io::ReaderStream::new(
+            tokio::io::BufReader::new(file),
+        ))
+    };
     let filename = path
         .file_name()
         .and_then(|v| v.to_str())
@@ -419,24 +456,31 @@ async fn download_output(State(app): St, AxPath(id): AxPath<String>) -> ApiResul
             }
         })
         .collect::<String>();
-    Ok((
-        [
-            (
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("application/vnd.sqlite3"),
-            ),
-            (
-                header::CONTENT_LENGTH,
-                HeaderValue::from_str(&size.to_string())?,
-            ),
-            (
-                header::CONTENT_DISPOSITION,
-                HeaderValue::from_str(&format!("attachment; filename=\"{filename}\""))?,
-            ),
-        ],
-        Body::from_stream(stream),
-    )
-        .into_response())
+    let filename = if gzip {
+        format!("{filename}.gz")
+    } else {
+        filename
+    };
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static(if gzip {
+            "application/gzip"
+        } else {
+            "application/vnd.sqlite3"
+        }),
+    );
+    headers.insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&format!("attachment; filename=\"{filename}\""))?,
+    );
+    if !gzip {
+        headers.insert(
+            header::CONTENT_LENGTH,
+            HeaderValue::from_str(&size.to_string())?,
+        );
+    }
+    Ok((headers, body).into_response())
 }
 
 async fn outputs(State(app): St, Json(b): Json<WithConfig>) -> ApiResult {
@@ -597,6 +641,175 @@ async fn fs_list(Json(b): Json<PathBody>) -> ApiResult {
     });
     Ok(Json(
         json!({"path": dir.display().to_string(), "parent": dir.parent().map(|p| p.display().to_string()), "entries": entries}),
+    ))
+}
+
+fn is_managed_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            ["mbtiles", "tif", "tiff"]
+                .iter()
+                .any(|supported| ext.eq_ignore_ascii_case(supported))
+        })
+}
+
+fn trash_target(path: &Path) -> Result<PathBuf> {
+    let metadata = std::fs::symlink_metadata(path)
+        .with_context(|| format!("找不到路徑：{}", path.display()))?;
+    if metadata.file_type().is_symlink() || (!metadata.is_dir() && !is_managed_file(path)) {
+        bail!("只支援資料夾、MBTiles 或 GeoTIFF 檔案");
+    }
+    let path = path.canonicalize()?;
+    let parent = path.parent().ok_or_else(|| anyhow!("不可刪除磁碟根目錄"))?;
+    let name = path
+        .file_name()
+        .and_then(|v| v.to_str())
+        .unwrap_or_default();
+    if name.is_empty() || name.starts_with('.') || name == ".." {
+        bail!("不可刪除隱藏資料夾或系統路徑");
+    }
+    if parent.file_name().and_then(|v| v.to_str()) == Some(".hkgeotiles-trash") {
+        bail!("請使用還原功能處理垃圾箱項目");
+    }
+    Ok(path)
+}
+
+fn move_to_trash(path: &Path) -> Result<PathBuf> {
+    let path = trash_target(path)?;
+    let parent = path.parent().unwrap();
+    let trash = parent.join(".hkgeotiles-trash");
+    std::fs::create_dir_all(&trash)?;
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let target = trash.join(format!("{}--{name}", new_token()));
+    std::fs::rename(&path, &target)
+        .with_context(|| format!("無法移至垃圾箱：{}", path.display()))?;
+    Ok(target)
+}
+
+fn restore_from_trash(path: &Path) -> Result<PathBuf> {
+    let metadata = std::fs::symlink_metadata(path)
+        .with_context(|| format!("找不到垃圾箱項目：{}", path.display()))?;
+    if metadata.file_type().is_symlink() {
+        bail!("垃圾箱項目不可為符號連結");
+    }
+    let path = path.canonicalize()?;
+    let trash = path.parent().ok_or_else(|| anyhow!("垃圾箱路徑無效"))?;
+    if trash.file_name().and_then(|v| v.to_str()) != Some(".hkgeotiles-trash") {
+        bail!("路徑不在 HKGeotiles 垃圾箱");
+    }
+    let Some((_, name)) = path
+        .file_name()
+        .and_then(|v| v.to_str())
+        .and_then(|v| v.split_once("--"))
+    else {
+        bail!("垃圾箱項目名稱無效");
+    };
+    if !metadata.is_dir() && !is_managed_file(Path::new(name)) {
+        bail!("垃圾箱檔案類型無效");
+    }
+    let target = trash
+        .parent()
+        .ok_or_else(|| anyhow!("垃圾箱位置無效"))?
+        .join(name);
+    if std::fs::symlink_metadata(&target).is_ok() {
+        bail!("原位置已有同名項目：{}", target.display());
+    }
+    std::fs::rename(&path, &target)?;
+    Ok(target)
+}
+
+async fn manage_list(Json(b): Json<PathBody>) -> ApiResult {
+    let dir = if b.path.trim().is_empty() {
+        sources::expand("~")
+    } else {
+        sources::expand(&b.path)
+    };
+    let result = blocking(move || {
+        let dir = dir
+            .canonicalize()
+            .map_err(|_| anyhow!("找不到資料夾：{}", dir.display()))?;
+        if !dir.is_dir() {
+            bail!("不是資料夾：{}", dir.display());
+        }
+        let mut items = Vec::new();
+        for entry in std::fs::read_dir(&dir)?.flatten() {
+            if entry.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            let path = entry.path();
+            let metadata = entry.metadata()?;
+            if metadata.is_dir() {
+                items.push(json!({"name": entry.file_name().to_string_lossy(), "path": path.display().to_string(), "directory": true, "size": Value::Null}));
+            } else if metadata.is_file() && is_managed_file(&path) {
+                items.push(json!({"name": entry.file_name().to_string_lossy(), "path": path.display().to_string(), "directory": false, "size": metadata.len()}));
+            }
+        }
+        items.sort_by(|a, b| {
+            (
+                !a["directory"].as_bool().unwrap_or(false),
+                a["name"].as_str().unwrap_or("").to_lowercase(),
+            )
+                .cmp(&(
+                    !b["directory"].as_bool().unwrap_or(false),
+                    b["name"].as_str().unwrap_or("").to_lowercase(),
+                ))
+        });
+        let trash_dir = dir.join(".hkgeotiles-trash");
+        let mut trash = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(&trash_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let Some((_, name)) = path
+                    .file_name()
+                    .and_then(|v| v.to_str())
+                    .and_then(|v| v.split_once("--"))
+                else {
+                    continue;
+                };
+                let metadata = entry.metadata()?;
+                if metadata.is_dir() || is_managed_file(Path::new(name)) {
+                    trash.push(json!({"name": name, "path": path.display().to_string(), "directory": metadata.is_dir(), "size": if metadata.is_file() { json!(metadata.len()) } else { Value::Null }}));
+                }
+            }
+        }
+        Ok(json!({"path": dir.display().to_string(), "parent": dir.parent().map(|p| p.display().to_string()), "items": items, "trash": trash}))
+    })
+    .await?;
+    Ok(Json(result))
+}
+
+async fn manage_delete(State(app): St, Json(b): Json<PathBody>) -> ApiResult {
+    let path = sources::expand(&b.path);
+    let (result, deleted, is_directory) = blocking(move || {
+        let deleted = trash_target(&path)?;
+        let is_directory = std::fs::metadata(&deleted)?.is_dir();
+        let trashed = move_to_trash(&deleted)?;
+        Ok((
+            json!({"ok": true, "path": trashed.display().to_string()}),
+            deleted,
+            is_directory,
+        ))
+    })
+    .await?;
+    app.tiles.lock().retain(|_, reader| {
+        reader.path() != deleted && !(is_directory && reader.path().starts_with(&deleted))
+    });
+    Ok(Json(result))
+}
+
+async fn manage_restore(State(app): St, Json(b): Json<PathBody>) -> ApiResult {
+    let path = sources::expand(&b.path);
+    let restored = blocking(move || restore_from_trash(&path)).await?;
+    let is_mbtiles = restored
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("mbtiles"));
+    if is_mbtiles {
+        register(&app, &restored)?;
+    }
+    Ok(Json(
+        json!({"ok": true, "path": restored.display().to_string()}),
     ))
 }
 
@@ -783,6 +996,205 @@ async fn wmts(
     tile(State(app), AxPath((id.to_string(), z, x, y.to_string()))).await
 }
 
+fn wms_capabilities(app: &App, base: &str) -> String {
+    let layers = app
+        .tiles
+        .lock()
+        .iter()
+        .map(|(id, reader)| {
+            let name = reader
+                .metadata
+                .get("name")
+                .map(String::as_str)
+                .unwrap_or(id);
+            format!(
+                "<Layer queryable=\"0\"><Name>{}</Name><Title>{}</Title><CRS>EPSG:3857</CRS></Layer>",
+                xml_escape(id),
+                xml_escape(name)
+            )
+        })
+        .collect::<String>();
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><WMS_Capabilities xmlns=\"http://www.opengis.net/wms\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" version=\"1.3.0\"><Service><Name>WMS</Name><Title>HKGeotiles WMS</Title><OnlineResource xlink:href=\"{base}\"/></Service><Capability><Request><GetCapabilities><Format>text/xml</Format><DCPType><HTTP><Get><OnlineResource xlink:href=\"{base}\"/></Get></HTTP></DCPType></GetCapabilities><GetMap><Format>image/png</Format><Format>image/jpeg</Format><Format>image/webp</Format><DCPType><HTTP><Get><OnlineResource xlink:href=\"{base}\"/></Get></HTTP></DCPType></GetMap></Request><Exception><Format>XML</Format></Exception><Layer queryable=\"0\"><Title>HKGeotiles</Title><CRS>EPSG:3857</CRS>{layers}</Layer></Capability></WMS_Capabilities>"
+    )
+}
+
+fn render_wms(
+    reader: &Reader,
+    requested_bbox: [f64; 4],
+    width: u32,
+    height: u32,
+    format: ImageFormat,
+) -> Result<Vec<u8>> {
+    let bbox = [
+        requested_bbox[0].max(-geo::HALF),
+        requested_bbox[1].max(-geo::HALF),
+        requested_bbox[2].min(geo::HALF),
+        requested_bbox[3].min(geo::HALF),
+    ];
+    if bbox[0] >= bbox[2] || bbox[1] >= bbox[3] {
+        bail!("BBOX is outside the Web Mercator world");
+    }
+    let resolution =
+        ((bbox[2] - bbox[0]) / f64::from(width)).max((bbox[3] - bbox[1]) / f64::from(height));
+    let min_zoom = reader
+        .metadata
+        .get("minzoom")
+        .and_then(|v| v.parse::<i32>().ok())
+        .unwrap_or(0)
+        .clamp(0, 22);
+    let max_zoom = reader
+        .metadata
+        .get("maxzoom")
+        .and_then(|v| v.parse::<i32>().ok())
+        .unwrap_or(22)
+        .clamp(min_zoom, 22);
+    let zoom = ((156_543.033_928_040_97 / resolution).log2().round() as i32)
+        .clamp(min_zoom, max_zoom) as u8;
+    let (x0, y0, x1, y1) = geo::tile_range(zoom, &bbox).ok_or_else(|| anyhow!("empty WMS BBOX"))?;
+    let columns = x1 - x0 + 1;
+    let rows = y1 - y0 + 1;
+    if u64::from(columns) * u64::from(rows) > 512 {
+        bail!("WMS request spans too many tiles");
+    }
+    let mut mosaic = RgbaImage::new(columns * 256, rows * 256);
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            if let Some(data) = reader.tile(zoom, x, y)? {
+                let tile = image::load_from_memory(&data)?.to_rgba8();
+                let tile = if tile.dimensions() == (256, 256) {
+                    tile
+                } else {
+                    imageops::resize(&tile, 256, 256, imageops::FilterType::Lanczos3)
+                };
+                imageops::overlay(
+                    &mut mosaic,
+                    &tile,
+                    i64::from((x - x0) * 256),
+                    i64::from((y - y0) * 256),
+                );
+            }
+        }
+    }
+    let world_pixels = 256.0 * (1u64 << zoom) as f64;
+    let pixel_x = |x: f64| (x + geo::HALF) / (2.0 * geo::HALF) * world_pixels;
+    let pixel_y = |y: f64| (geo::HALF - y) / (2.0 * geo::HALF) * world_pixels;
+    let left = (pixel_x(bbox[0]).floor() as i64 - i64::from(x0) * 256)
+        .clamp(0, i64::from(mosaic.width()) - 1) as u32;
+    let top = (pixel_y(bbox[3]).floor() as i64 - i64::from(y0) * 256)
+        .clamp(0, i64::from(mosaic.height()) - 1) as u32;
+    let right = (pixel_x(bbox[2]).ceil() as i64 - i64::from(x0) * 256)
+        .clamp(i64::from(left + 1), i64::from(mosaic.width())) as u32;
+    let bottom = (pixel_y(bbox[1]).ceil() as i64 - i64::from(y0) * 256)
+        .clamp(i64::from(top + 1), i64::from(mosaic.height())) as u32;
+    let crop = imageops::crop_imm(&mosaic, left, top, right - left, bottom - top).to_image();
+    let output = imageops::resize(&crop, width, height, imageops::FilterType::Lanczos3);
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    DynamicImage::ImageRgba8(output).write_to(&mut cursor, format)?;
+    Ok(cursor.into_inner())
+}
+
+async fn wms(
+    State(app): St,
+    Query(query): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    if query_value(&query, "SERVICE").is_some_and(|s| !s.eq_ignore_ascii_case("WMS")) {
+        return (StatusCode::BAD_REQUEST, "unsupported WMS service").into_response();
+    }
+    let scheme = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| matches!(*v, "http" | "https"))
+        .unwrap_or("http");
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("127.0.0.1");
+    let base = format!("{scheme}://{host}/geoserver/wms");
+    let request = query_value(&query, "REQUEST").unwrap_or("GetCapabilities");
+    if request.eq_ignore_ascii_case("GetCapabilities") {
+        return (
+            [
+                (header::CONTENT_TYPE, "application/xml; charset=utf-8"),
+                (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+            ],
+            wms_capabilities(&app, &xml_escape(&base)),
+        )
+            .into_response();
+    }
+    if !request.eq_ignore_ascii_case("GetMap") {
+        return (StatusCode::BAD_REQUEST, "unsupported WMS request").into_response();
+    }
+    let crs = query_value(&query, "CRS")
+        .or_else(|| query_value(&query, "SRS"))
+        .unwrap_or("EPSG:3857");
+    if !matches!(
+        crs.to_ascii_uppercase().as_str(),
+        "EPSG:3857" | "EPSG:900913"
+    ) {
+        return (StatusCode::BAD_REQUEST, "WMS supports EPSG:3857 only").into_response();
+    }
+    let Some(id) = query_value(&query, "LAYERS") else {
+        return (StatusCode::BAD_REQUEST, "missing LAYERS").into_response();
+    };
+    if id.contains(',') {
+        return (StatusCode::BAD_REQUEST, "request one WMS layer at a time").into_response();
+    }
+    let Some(reader) = reader(&app, id) else {
+        return (StatusCode::NOT_FOUND, "unknown WMS layer").into_response();
+    };
+    let Some(bbox) = query_value(&query, "BBOX").and_then(|value| {
+        let values = value
+            .split(',')
+            .map(str::trim)
+            .map(str::parse::<f64>)
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .ok()?;
+        (values.len() == 4 && values.iter().all(|v| v.is_finite()))
+            .then(|| [values[0], values[1], values[2], values[3]])
+    }) else {
+        return (StatusCode::BAD_REQUEST, "invalid BBOX").into_response();
+    };
+    let dimensions = (
+        query_value(&query, "WIDTH").and_then(|v| v.parse::<u32>().ok()),
+        query_value(&query, "HEIGHT").and_then(|v| v.parse::<u32>().ok()),
+    );
+    let (Some(width), Some(height)) = dimensions else {
+        return (StatusCode::BAD_REQUEST, "invalid WIDTH or HEIGHT").into_response();
+    };
+    if !(1..=2048).contains(&width) || !(1..=2048).contains(&height) {
+        return (StatusCode::BAD_REQUEST, "WIDTH and HEIGHT must be 1..2048").into_response();
+    }
+    let format = match query_value(&query, "FORMAT")
+        .unwrap_or("image/png")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "image/png" => ImageFormat::Png,
+        "image/jpeg" | "image/jpg" => ImageFormat::Jpeg,
+        "image/webp" => ImageFormat::WebP,
+        _ => return (StatusCode::BAD_REQUEST, "unsupported image FORMAT").into_response(),
+    };
+    let body = match blocking(move || render_wms(&reader, bbox, width, height, format)).await {
+        Ok(body) => body,
+        Err(error) => return (StatusCode::BAD_REQUEST, format!("{error:#}")).into_response(),
+    };
+    let mime = match format {
+        ImageFormat::Jpeg => "image/jpeg",
+        ImageFormat::WebP => "image/webp",
+        _ => "image/png",
+    };
+    (
+        [
+            (header::CONTENT_TYPE, mime),
+            (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+        ],
+        Body::from(body),
+    )
+        .into_response()
+}
+
 fn wfs_capabilities(base: &str) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?><wfs:WFS_Capabilities xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:ows="http://www.opengis.net/ows/1.1" xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:xlink="http://www.w3.org/1999/xlink" version="2.0.0"><ows:ServiceIdentification><ows:Title>HKGeotiles WFS</ows:Title><ows:ServiceType>WFS</ows:ServiceType><ows:ServiceTypeVersion>2.0.0</ows:ServiceTypeVersion></ows:ServiceIdentification><ows:OperationsMetadata><ows:Operation name="GetCapabilities"><ows:DCP><ows:HTTP><ows:Get xlink:href="{base}"/></ows:HTTP></ows:DCP></ows:Operation><ows:Operation name="DescribeFeatureType"><ows:DCP><ows:HTTP><ows:Get xlink:href="{base}"/></ows:HTTP></ows:DCP></ows:Operation><ows:Operation name="GetFeature"><ows:DCP><ows:HTTP><ows:Get xlink:href="{base}"/></ows:HTTP></ows:DCP><ows:Parameter name="outputFormat"><ows:AllowedValues><ows:Value>application/json</ows:Value><ows:Value>application/geo+json</ows:Value></ows:AllowedValues></ows:Parameter></ows:Operation></ows:OperationsMetadata><wfs:FeatureTypeList><wfs:FeatureType><wfs:Name>hkgeotiles:tile_layers</wfs:Name><wfs:Title>Published tile layer footprints</wfs:Title><wfs:DefaultCRS>urn:ogc:def:crs:OGC:1.3:CRS84</wfs:DefaultCRS></wfs:FeatureType></wfs:FeatureTypeList></wfs:WFS_Capabilities>"#
@@ -905,6 +1317,9 @@ async fn ows(
     headers: HeaderMap,
 ) -> Response {
     match query_value(&query, "SERVICE").unwrap_or("WFS") {
+        service if service.eq_ignore_ascii_case("WMS") => {
+            wms(State(app), Query(query), headers).await
+        }
         service if service.eq_ignore_ascii_case("WMTS") => {
             wmts(State(app), Query(query), headers).await
         }
@@ -1089,7 +1504,7 @@ mod tests {
             Query(HashMap::from([
                 ("SERVICE".into(), "WMTS".into()),
                 ("REQUEST".into(), "GetTile".into()),
-                ("LAYER".into(), id),
+                ("LAYER".into(), id.clone()),
                 ("TILEMATRIXSET".into(), "GoogleMapsCompatible".into()),
                 ("TILEMATRIX".into(), "0".into()),
                 ("TILEROW".into(), "0".into()),
@@ -1106,6 +1521,22 @@ mod tests {
                 .as_ref(),
             b"tile-data"
         );
+
+        let wms_capabilities = wms(
+            State(app.clone()),
+            Query(HashMap::from([
+                ("SERVICE".into(), "WMS".into()),
+                ("REQUEST".into(), "GetCapabilities".into()),
+            ])),
+            HeaderMap::new(),
+        )
+        .await;
+        let wms_capabilities = axum::body::to_bytes(wms_capabilities.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let wms_capabilities = String::from_utf8_lossy(&wms_capabilities);
+        assert!(wms_capabilities.contains("WMS_Capabilities"));
+        assert!(wms_capabilities.contains(&id));
 
         let features = wfs(
             State(app),
@@ -1127,6 +1558,145 @@ mod tests {
             collection["features"][0]["properties"]["name"],
             "Test layer"
         );
+    }
+
+    #[tokio::test]
+    async fn gzip_download_stream_restores_original_mbtiles_bytes() {
+        use std::io::Read;
+
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("compressed-test.mbtiles");
+        let (app, id) = test_app(&path);
+        let original = std::fs::read(&path).unwrap();
+        let response = match download_output_gzip(State(app), AxPath(id)).await {
+            Ok(response) => response,
+            Err(_) => panic!("gzip MBTiles download failed"),
+        };
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "application/gzip");
+        assert!(
+            response.headers()[header::CONTENT_DISPOSITION]
+                .to_str()
+                .unwrap()
+                .ends_with("compressed-test.mbtiles.gz\"")
+        );
+
+        let compressed = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let mut decoder = flate2::read::GzDecoder::new(compressed.as_ref());
+        let mut restored = Vec::new();
+        decoder.read_to_end(&mut restored).unwrap();
+        assert_eq!(restored, original);
+    }
+
+    #[tokio::test]
+    async fn wms_getmap_renders_registered_png_tiles() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("wms-test.mbtiles");
+        let mut tile = RgbaImage::new(256, 256);
+        for pixel in tile.pixels_mut() {
+            *pixel = image::Rgba([220, 30, 40, 255]);
+        }
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        DynamicImage::ImageRgba8(tile)
+            .write_to(&mut cursor, ImageFormat::Png)
+            .unwrap();
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch(
+            "CREATE TABLE metadata (name TEXT PRIMARY KEY, value TEXT);
+             CREATE TABLE tiles (zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB);
+             INSERT INTO metadata VALUES ('name', 'WMS test');
+             INSERT INTO metadata VALUES ('format', 'png');
+             INSERT INTO metadata VALUES ('minzoom', '0');
+             INSERT INTO metadata VALUES ('maxzoom', '0');
+             INSERT INTO metadata VALUES ('bounds', '-180,-85,180,85');",
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO tiles VALUES (0, 0, 0, ?1)",
+            rusqlite::params![cursor.into_inner()],
+        )
+        .unwrap();
+        drop(db);
+        let app = Arc::new(App {
+            jobs: Jobs::default(),
+            token: new_token(),
+            lan: true,
+            port: 8765,
+            tiles: Mutex::default(),
+            admin_hash: None,
+            sessions: Mutex::default(),
+        });
+        let output = register(&app, &path).unwrap();
+        let id = output["id"].as_str().unwrap().to_string();
+        let response = wms(
+            State(app),
+            Query(HashMap::from([
+                ("SERVICE".into(), "WMS".into()),
+                ("REQUEST".into(), "GetMap".into()),
+                ("LAYERS".into(), id),
+                ("CRS".into(), "EPSG:3857".into()),
+                (
+                    "BBOX".into(),
+                    format!("{},{},{},{}", -geo::HALF, -geo::HALF, geo::HALF, geo::HALF),
+                ),
+                ("WIDTH".into(), "16".into()),
+                ("HEIGHT".into(), "16".into()),
+                ("FORMAT".into(), "image/png".into()),
+            ])),
+            HeaderMap::new(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let rendered = image::load_from_memory(&body).unwrap().to_rgba8();
+        assert_eq!(rendered.get_pixel(8, 8), &image::Rgba([220, 30, 40, 255]));
+    }
+
+    #[test]
+    fn managed_files_and_folders_can_be_restored_from_trash() {
+        let temp = tempfile::tempdir().unwrap();
+        let mbtiles = temp.path().join("map.mbtiles");
+        std::fs::write(&mbtiles, b"mbtiles").unwrap();
+        let mbtiles = mbtiles.canonicalize().unwrap();
+        let trashed_file = move_to_trash(&mbtiles).unwrap();
+        assert!(!mbtiles.exists());
+        let restored_file = restore_from_trash(&trashed_file).unwrap();
+        assert_eq!(restored_file, mbtiles);
+        assert_eq!(std::fs::read(&restored_file).unwrap(), b"mbtiles");
+
+        let geotiff = temp.path().join("scan.TIFF");
+        std::fs::write(&geotiff, b"geotiff").unwrap();
+        let geotiff = geotiff.canonicalize().unwrap();
+        let trashed_tiff = move_to_trash(&geotiff).unwrap();
+        assert_eq!(restore_from_trash(&trashed_tiff).unwrap(), geotiff);
+
+        let folder = temp.path().join("survey");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("notes.txt"), b"kept with folder").unwrap();
+        let folder = folder.canonicalize().unwrap();
+        let trashed_folder = move_to_trash(&folder).unwrap();
+        assert!(!folder.exists());
+        let restored_folder = restore_from_trash(&trashed_folder).unwrap();
+        assert_eq!(restored_folder, folder);
+        assert_eq!(
+            std::fs::read(restored_folder.join("notes.txt")).unwrap(),
+            b"kept with folder"
+        );
+    }
+
+    #[test]
+    fn trash_rejects_unsupported_and_hidden_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let unsupported = temp.path().join("notes.txt");
+        std::fs::write(&unsupported, b"keep").unwrap();
+        assert!(move_to_trash(&unsupported).is_err());
+        let hidden = temp.path().join(".private");
+        std::fs::create_dir(&hidden).unwrap();
+        assert!(move_to_trash(&hidden).is_err());
+        assert!(hidden.exists());
     }
 
     #[test]

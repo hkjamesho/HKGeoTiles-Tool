@@ -276,7 +276,9 @@ impl Config {
         {
             bail!("Terrain-RGB 必須使用 PNG，請關閉 JPEG／WebP 另存，以免破壞高程數值");
         }
-        mbtiles::validate_output_name(&self.mbtiles_name)?;
+        if !self.mbtiles_name.trim().is_empty() {
+            mbtiles::validate_output_name(&self.mbtiles_name)?;
+        }
         Ok(())
     }
     fn sharpen(&self) -> bool {
@@ -305,10 +307,17 @@ impl Config {
         }
     }
     fn custom(&self, base: &str) -> Result<String> {
-        Ok(format!(
-            "{}-{base}",
-            mbtiles::validate_output_name(&self.mbtiles_name)?
-        ))
+        if self.auto_name() {
+            Ok(base.to_string())
+        } else {
+            Ok(format!(
+                "{}-{base}",
+                mbtiles::validate_output_name(&self.mbtiles_name)?
+            ))
+        }
+    }
+    fn auto_name(&self) -> bool {
+        self.mbtiles_name.trim().is_empty() || self.mbtiles_name.eq_ignore_ascii_case("Map")
     }
     /// Is this a mode that renders tiles (vs download only)?
     pub fn rendering(&self) -> bool {
@@ -688,7 +697,7 @@ fn dop_entry(year: &str, sheet: String, url: String, index: &BTreeMap<&str, &Dop
 
 fn dop_layer_name(c: &Config, year: &str) -> Result<String> {
     let series = format!("DOP1000-{year}{}", c.variant);
-    if c.mbtiles_name == "Map"
+    if c.auto_name()
         || c.mbtiles_name
             .eq_ignore_ascii_case(&format!("DOP1000-{year}"))
     {
@@ -987,7 +996,7 @@ fn plan_lidar(c: &Config, ctx: Option<&Ctx>) -> Result<Vec<Group>> {
             continue;
         }
         let label = format!("LiDAR-{product}-{style}");
-        let name = if c.mbtiles_name == "Map" {
+        let name = if c.auto_name() {
             label.clone()
         } else {
             c.custom(&label)?
@@ -1087,7 +1096,7 @@ fn plan_ib(c: &Config) -> Result<Vec<Group>> {
     let key =
         digest(&rows.iter().map(|r| (&r.sheet, &r.url)).collect::<Vec<_>>())[..20].to_string();
     let base = c.work_dir().join("IBMapsV42").join(product);
-    let name = if c.mbtiles_name == "Map" {
+    let name = if c.auto_name() {
         product.to_string()
     } else {
         c.custom(product)?
@@ -1620,7 +1629,7 @@ fn plan_old600(c: &Config) -> Result<Vec<Group>> {
     let mut out = vec![];
     for (y, (rows, superseded)) in years {
         let layer = format!("OLD600-{y}");
-        let name = if c.mbtiles_name == "Map" {
+        let name = if c.auto_name() {
             layer
         } else {
             c.custom(&layer)?
@@ -1802,12 +1811,8 @@ fn plan_historical(c: &Config) -> Result<Vec<Group>> {
         let base = c.work_dir().join("Historical").join(&r.id);
         let name = if r.id.starts_with("UrbanTown-") {
             let n = format!("UrbanTown-{}", sanitize(&r.title));
-            if c.mbtiles_name == "Map" {
-                n
-            } else {
-                c.custom(&n)?
-            }
-        } else if c.mbtiles_name == "Map" {
+            if c.auto_name() { n } else { c.custom(&n)? }
+        } else if c.auto_name() {
             r.id.clone()
         } else {
             c.custom(&r.id)?
@@ -2945,6 +2950,17 @@ mod tests {
             dop_layer_name(&c, "1976").unwrap(),
             "dop1000-1963-DOP1000-1976P"
         );
+    }
+
+    #[test]
+    fn blank_mbtiles_name_uses_automatic_source_names() {
+        let c = Config {
+            mbtiles_name: "  ".into(),
+            ..Default::default()
+        };
+        assert!(c.validate().is_ok());
+        assert_eq!(dop_layer_name(&c, "1963").unwrap(), "DOP1000-1963P");
+        assert_eq!(c.custom("Survey-HP1C").unwrap(), "Survey-HP1C");
     }
 
     #[test]

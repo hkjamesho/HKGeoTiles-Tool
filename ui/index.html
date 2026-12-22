@@ -211,7 +211,7 @@
   <section class="pane" data-pane="output">
     <label class="field"><span data-t="工作資料夾|Work folder"></span>
       <span class="inline"><input data-k="work" spellcheck="false"><button type="button" class="ghost" data-browse="work" data-browse-mode="dir" data-t="瀏覽…|Browse…"></button></span></label>
-    <label class="field"><span data-t="圖層／MBTiles 名稱（不含 Zoom）|Layer / MBTiles name (no zoom suffix)"></span><input data-k="mbtiles_name"></label>
+    <label class="field"><span data-t="圖層／MBTiles 名稱（不含 Zoom）|Layer / MBTiles name (no zoom suffix)"></span><input data-k="mbtiles_name" placeholder="留空自動命名 / Blank for automatic name"></label>
 
     <h3 data-t="Zoom 範圍|Zoom range"></h3>
     <div class="zoom">
@@ -257,11 +257,11 @@
     <h3 data-t="輸出檔案|Outputs"></h3>
     <div class="btns"><button type="button" class="ghost" id="outputs-refresh" data-t="重新整理|Refresh"></button><button type="button" class="ghost" id="open-mbtiles" data-t="選擇 MBTiles…|Choose MBTiles…"></button><button type="button" class="ghost" id="open-work" data-t="開啟資料夾|Open folder"></button></div>
     <details class="service-panel" open>
-      <summary data-t="圖磚與 WFS 服務|Tile & WFS services"></summary>
-      <p class="hint" data-t="WMTS 服務能力|WMTS capabilities"></p>
-      <a id="wmts-capabilities" class="service-url" target="_blank" rel="noopener"></a>
-      <p class="hint" data-t="WFS 服務能力|WFS capabilities"></p>
-      <a id="wfs-capabilities" class="service-url" target="_blank" rel="noopener"></a>
+      <summary data-t="伺服器狀態與服務端點|Server status & service endpoints"></summary>
+      <p class="hint" data-t="伺服器狀態|Server status"></p>
+      <div id="server-status" class="server-status" data-state="unknown"></div>
+      <p class="hint" data-t="服務能力|Service capabilities"></p>
+      <div id="service-global" class="service-global"></div>
       <p class="hint" data-t="已發布圖層|Published layers"></p>
       <div id="service-layers" class="service-layers"></div>
     </details>
@@ -270,6 +270,21 @@
 
   <!-- ============================== TOOLS ============================== -->
   <section class="pane" data-pane="tools">
+    <details class="file-manager" open>
+      <summary data-t="MBTiles／GeoTIFF 檔案管理|MBTiles / GeoTIFF file manager"></summary>
+      <p class="hint" data-t="刪除會移至來源資料夾的 HKGeotiles 垃圾箱，可在下方還原。資料夾會整個移入垃圾箱。|Delete moves items to a recoverable HKGeotiles trash beside the source folder. Folders are moved as a whole."></p>
+      <label class="field"><span data-t="資料夾|Folder"></span>
+        <span class="inline"><input id="manage-dir" spellcheck="false"><button type="button" class="ghost" data-browse="#manage-dir" data-browse-mode="dir" data-t="瀏覽…|Browse…"></button></span>
+      </label>
+      <div class="btns">
+        <button type="button" class="ghost" id="manage-up" aria-label="Parent folder">↑</button>
+        <button type="button" class="ghost" id="manage-refresh" data-t="重新整理|Refresh"></button>
+      </div>
+      <div id="manage-items" class="manage-list"></div>
+      <h3 data-t="垃圾箱|Trash"></h3>
+      <div id="manage-trash" class="manage-list"></div>
+    </details>
+
     <details open>
       <summary data-t="單一圖磚品質測試|Single-tile quality test"></summary>
       <p class="hint" data-t="以已下載快取或本機圖源，為同一圖磚生成 6 種重採樣 × 2 種銳化樣本。不下載、不改動正式輸出。|Renders one tile with 6 resampling × 2 sharpen presets from cached/local inputs. No downloads; production output untouched."></p>
