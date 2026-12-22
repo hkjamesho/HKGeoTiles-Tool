@@ -9,19 +9,22 @@ The web interface is served on loopback and opened in your browser. Internet
 access is only needed for live map catalogs, source downloads, and online
 basemaps; local GeoTIFF processing and the offline basemap work without it.
 
-## V5.2.3 installers
+## V5.2.4 installers
 
-Download the installer for your platform from the V5.2.3 GitHub release:
+V5.2.4 improves the phone and tablet workspace, adds per-layer WFS GeoJSON
+links for MBTiles footprints, and shows recent and average download speeds.
 
-- **macOS:** open `HKGeotiles-Tool-v5.2.3-macos-arm64.zip` on Apple Silicon or
-  `HKGeotiles-Tool-v5.2.3-macos-x86_64.zip` on Intel, then open the included app.
+Download the installer for your platform from the [V5.2.4 GitHub release](https://github.com/hkjamesho/HKGeoTiles-Tool/releases/tag/v5.2.4):
+
+- **macOS:** open `HKGeotiles-Tool-v5.2.4-macos-arm64.zip` on Apple Silicon or
+  `HKGeotiles-Tool-v5.2.4-macos-x86_64.zip` on Intel, then open the included app.
   If Gatekeeper warns about an unidentified developer, Control-click the app and
   choose **Open**. The app is ad-hoc signed, not Apple-notarized.
-- **Windows:** run `HKGeotiles-Tool-v5.2.3-windows-x86_64.msi`. It installs for
+- **Windows:** run `HKGeotiles-Tool-v5.2.4-windows-x86_64.msi`. It installs for
   the current user and adds a Start-menu shortcut. Confirm the unsigned-app
   SmartScreen warning only when you trust this release.
-- **Linux:** run `HKGeotiles-Tool-v5.2.3-linux-x86_64.AppImage` directly, or
-  extract the `linux-x86_64.tar.gz` archive and run its `hkgeotiles` executable.
+- **Linux:** run `HKGeotiles-Tool-v5.2.4-linux-x86_64.AppImage` directly, or
+  extract the `HKGeotiles-Tool-v5.2.4-linux-x86_64.tar.gz` archive and run its `hkgeotiles` executable.
   Make the AppImage executable with `chmod +x` if required. No installation is
   needed for either Linux package.
 
@@ -42,7 +45,7 @@ responsiveness, but no files are removed from the job.
 
 The release workflow `.github/workflows/release.yml` builds the macOS, Windows,
 and Linux packages natively on their respective GitHub-hosted platforms. Create
-and push a version tag such as `v5.2.3` to produce the release artifacts. The
+and push a version tag such as `v5.2.4` to produce the release artifacts. The
 workflow also supports manual dispatch for artifact validation without creating
 a release.
 
@@ -59,6 +62,11 @@ By default, the server listens on `127.0.0.1:8765` and opens the browser. Use
 `--no-browser` to keep it headless, or `--port 9000` to choose another port.
 The map's basemap selector includes an offline option. Job settings are stored
 in the browser and can be exported to or imported from JSON.
+
+On phones and tablets, use **Form**, **Both**, or **Map** to switch views.
+**Both** stacks the form above the map on narrow screens and shows them side
+by side on wider screens. The form scrolls independently. Tap **Job status**
+to expand the plan and log without leaving the workspace.
 
 The home page is public; the tool workspace requires an administrator login.
 Local runs without `HKGEOTILES_ADMIN_PASSWORD` generate a one-run password and

@@ -210,7 +210,7 @@ async fn public_services(State(app): St, headers: HeaderMap) -> Json<Value> {
                 "xyz": format!("{base}/tiles/{id}/{{z}}/{{x}}/{{y}}"),
                 "wmts": format!("{base}/geoserver/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER={id}&STYLE=default&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={{TileMatrix}}&TILEROW={{TileRow}}&TILECOL={{TileCol}}&FORMAT={format}"),
                 "wms": format!("{base}/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS={id}&CRS=EPSG:3857&BBOX=-20037508,-20037508,20037508,20037508&WIDTH=512&HEIGHT=512&FORMAT={format}"),
-                "wfs": format!("{base}/geoserver/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=hkgeotiles%3Atile_layers&outputFormat=application%2Fjson")
+                "wfs": format!("{base}/geoserver/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=hkgeotiles%3Atile_layers&outputFormat=application%2Fgeo%2Bjson&CQL_FILTER=id%3D%27{id}%27")
             })
         })
         .collect::<Vec<_>>();
@@ -462,7 +462,7 @@ fn register(app: &App, p: &Path) -> Result<Value> {
         "download_gzip": format!("/api/outputs/{id}/download-gzip"),
         "wmts": format!("/geoserver/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER={id}&STYLE=default&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={{TileMatrix}}&TILEROW={{TileRow}}&TILECOL={{TileCol}}&FORMAT={wmts_format}"),
         "wms": "/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap",
-        "wfs": "/geoserver/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=hkgeotiles:tile_layers&outputFormat=application/json",
+        "wfs": format!("/geoserver/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=hkgeotiles:tile_layers&outputFormat=application/geo%2Bjson&CQL_FILTER=id%3D%27{id}%27"),
     }))
 }
 
@@ -1246,6 +1246,17 @@ fn wfs_capabilities(base: &str) -> String {
     )
 }
 
+fn wfs_id_filter(filter: &str) -> Option<String> {
+    let filter = filter.trim();
+    let (field, value) = filter.split_once('=')?;
+    if !field.trim().trim_matches('"').eq_ignore_ascii_case("id") {
+        return None;
+    }
+    let value = value.trim().trim_matches(['\'', '"']);
+    let value = value.strip_prefix("tile_layers.").unwrap_or(value);
+    (!value.is_empty() && value.chars().all(|c| c.is_ascii_hexdigit())).then(|| value.to_string())
+}
+
 async fn wfs(
     State(app): St,
     Query(query): Query<HashMap<String, String>>,
@@ -1294,10 +1305,10 @@ async fn wfs(
     {
         return (StatusCode::BAD_REQUEST, "unknown feature type").into_response();
     }
-    if query_value(&query, "OUTPUTFORMAT").is_some_and(|format| {
-        !format.eq_ignore_ascii_case("application/json")
-            && !format.eq_ignore_ascii_case("application/geo+json")
-    }) {
+    let output_format = query_value(&query, "OUTPUTFORMAT").unwrap_or("application/geo+json");
+    if !output_format.eq_ignore_ascii_case("application/json")
+        && !output_format.eq_ignore_ascii_case("application/geo+json")
+    {
         return (
             StatusCode::BAD_REQUEST,
             "supported output formats: application/json, application/geo+json",
@@ -1309,10 +1320,15 @@ async fn wfs(
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(1000)
         .min(1000);
+    let requested_id = query_value(&query, "FEATUREID")
+        .or_else(|| query_value(&query, "RESOURCEID"))
+        .map(str::to_string)
+        .or_else(|| query_value(&query, "CQL_FILTER").and_then(wfs_id_filter));
     let features = app
         .tiles
         .lock()
         .iter()
+        .filter(|(id, _)| requested_id.as_ref().is_none_or(|wanted| wanted == *id))
         .filter_map(|(id, reader)| {
             let bounds: Vec<f64> = reader
                 .metadata
@@ -1337,18 +1353,25 @@ async fn wfs(
                     "id": id,
                     "name": reader.metadata.get("name"),
                     "format": reader.format(),
-                    "minzoom": reader.metadata.get("minzoom"),
-                    "maxzoom": reader.metadata.get("maxzoom"),
-                    "tile_url": format!("/tiles/{id}/{{z}}/{{x}}/{{y}}")
+                    "minzoom": reader.metadata.get("minzoom").and_then(|v| v.parse::<u8>().ok()),
+                    "maxzoom": reader.metadata.get("maxzoom").and_then(|v| v.parse::<u8>().ok()),
+                    "tile_url": format!("{scheme}://{host}/tiles/{id}/{{z}}/{{x}}/{{y}}") ,
+                    "tilejson_url": format!("{scheme}://{host}/tiles/{id}/tilejson.json"),
+                    "mbtiles_url": format!("{scheme}://{host}/api/outputs/{id}/download")
                 },
                 "geometry": {"type": "Polygon", "coordinates": [ring]}
             }))
         })
         .take(limit)
         .collect::<Vec<_>>();
+    let content_type = if output_format.eq_ignore_ascii_case("application/geo+json") {
+        "application/geo+json; charset=utf-8"
+    } else {
+        "application/json; charset=utf-8"
+    };
     (
         [
-            (header::CONTENT_TYPE, "application/json; charset=utf-8"),
+            (header::CONTENT_TYPE, content_type),
             (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
         ],
         Json(json!({"type": "FeatureCollection", "features": features})),
@@ -1584,7 +1607,7 @@ mod tests {
         assert!(wms_capabilities.contains(&id));
 
         let features = wfs(
-            State(app),
+            State(app.clone()),
             Query(HashMap::from([
                 ("SERVICE".into(), "WFS".into()),
                 ("REQUEST".into(), "GetFeature".into()),
@@ -1603,6 +1626,24 @@ mod tests {
             collection["features"][0]["properties"]["name"],
             "Test layer"
         );
+        assert_eq!(collection["features"][0]["properties"]["minzoom"], 0);
+
+        let filtered = wfs(
+            State(app),
+            Query(HashMap::from([
+                ("REQUEST".into(), "GetFeature".into()),
+                ("outputFormat".into(), "application/geo+json".into()),
+                ("CQL_FILTER".into(), format!("id='{id}'")),
+            ])),
+            HeaderMap::new(),
+        )
+        .await;
+        let filtered = axum::body::to_bytes(filtered.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let filtered: Value = serde_json::from_slice(&filtered).unwrap();
+        assert_eq!(filtered["features"].as_array().unwrap().len(), 1);
+        assert_eq!(filtered["features"][0]["id"], id);
     }
 
     #[tokio::test]

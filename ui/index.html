@@ -29,12 +29,12 @@
   </div>
   <div class="view-switch" role="group" aria-label="Workspace layout">
     <button type="button" class="ghost" data-workspace="panel" data-t="表單|Form"></button>
-    <button type="button" class="ghost on" data-workspace="split" data-t="並排|Both"></button>
+    <button type="button" class="ghost on" data-workspace="split" data-t="同時顯示|Both"></button>
     <button type="button" class="ghost" data-workspace="map" data-t="地圖|Map"></button>
   </div>
 </header>
 
-<main class="layout">
+<main class="layout" data-workspace="split">
 <aside class="side">
   <nav class="tabs" role="tablist">
     <button role="tab" data-tab="source" class="active"><span class="num">1</span><span data-t="圖源|Source"></span></button>
@@ -370,7 +370,7 @@
 
   <section class="dock" id="dock">
     <header>
-      <button class="ghost" id="dock-toggle" aria-expanded="true"><span data-t="執行狀態|Job status"></span> ▾</button>
+      <button class="ghost" id="dock-toggle" aria-expanded="true"><span data-t="執行狀態|Job status"></span></button>
       <div class="progress"><div id="progress-bar"></div></div>
       <span id="progress-text" class="muted"></span>
     </header>

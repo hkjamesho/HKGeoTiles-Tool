@@ -8,7 +8,7 @@
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
-body { overflow: hidden; background: #172421; color: var(--ink); }
+body { display: flow-root; background: #172421; color: var(--ink); }
 a { color: inherit; }
 #home-map { position: fixed; inset: 0; background: #263b36; }
 .map-veil { position: fixed; inset: 0; pointer-events: none; background: linear-gradient(90deg, rgba(13, 27, 24, .93) 0%, rgba(13, 27, 24, .78) 34%, rgba(13, 27, 24, .16) 76%, rgba(13, 27, 24, .08) 100%), linear-gradient(0deg, rgba(13, 27, 24, .74), transparent 25%); }
@@ -27,6 +27,7 @@ h1 { margin: 16px 0 14px; max-width: 640px; font: 400 56px/1.04 "Iowan Old Style
 .login-form label { display: block; margin-bottom: 9px; font-size: 13px; }
 .login-form label span { color: var(--muted); }
 .login-controls { display: flex; gap: 8px; }
+.login-controls > * { min-height: 44px; }
 .login-controls input { flex: 1; min-width: 0; height: 44px; padding: 0 12px; border: 1px solid rgba(244,244,237,.45); border-radius: 2px; background: rgba(12, 24, 21, .58); color: var(--ink); font: inherit; }
 .login-controls input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .login-controls button { border: 0; border-radius: 2px; padding: 0 16px; background: var(--accent); color: #172421; font: 600 13px "Avenir Next", Avenir, sans-serif; cursor: pointer; white-space: nowrap; }
@@ -66,17 +67,22 @@ h1 { margin: 16px 0 14px; max-width: 640px; font: 400 56px/1.04 "Iowan Old Style
   .maplibregl-ctrl-top-left { left: 12px !important; }
 }
 
-@media (max-width: 900px) {
-  body { min-height: 100%; overflow-x: hidden; overflow-y: auto; }
+@media (max-width: 900px), (max-height: 540px) {
+  .map-veil { background: linear-gradient(105deg, rgba(13, 27, 24, .9), rgba(13, 27, 24, .63)); }
+  .home-layout { pointer-events: none; }
+  .intro, .service-rail { pointer-events: auto; }
   .masthead { height: 68px; padding: 0 clamp(20px, 5vw, 40px); }
   .home-layout { display: flex; flex-direction: column; height: auto; min-height: calc(100dvh - 68px); margin-top: 68px; }
-  .intro { align-self: auto; width: auto; max-width: 720px; margin: clamp(64px, 10vh, 104px) clamp(24px, 7vw, 64px) 56px; }
+  .intro { align-self: auto; width: auto; max-width: 720px; margin: clamp(84px, 10vh, 104px) clamp(24px, 7vw, 64px) 56px; }
   h1 { font-size: clamp(42px, 7vw, 54px); }
   .lede { max-width: 540px; }
-  .service-rail { height: auto; min-height: 0; padding: 24px clamp(20px, 6vw, 56px) 32px; border-top: 1px solid var(--line); border-left: 0; overflow: visible; }
+  .login-controls input { font-size: 16px; }
+  .service-rail { flex: 1 0 auto; height: auto; min-height: 0; padding: 24px clamp(20px, 6vw, 56px) 32px; border-top: 1px solid var(--line); border-left: 0; overflow: visible; }
   .service-heading { flex-direction: row; align-items: center; justify-content: space-between; gap: 24px; }
   .home-services { gap: 14px; }
   .home-endpoint { grid-template-columns: 42px minmax(0, 1fr) auto; }
+  .home-copy { min-height: 36px; font-size: 12px; }
+  .home-endpoint a { font-size: 12px; }
   .maplibregl-ctrl-top-left { top: 78px !important; left: 12px !important; }
   .maplibregl-ctrl-bottom-left { bottom: 10px !important; left: 10px !important; }
 }
@@ -86,7 +92,7 @@ h1 { margin: 16px 0 14px; max-width: 640px; font: 400 56px/1.04 "Iowan Old Style
   .masthead nav { gap: 14px; padding-inline: 10px; }
   .wordmark { gap: 9px; }
   .home-layout { min-height: calc(100dvh - 64px); margin-top: 64px; }
-  .intro { margin: 12vh 24px 38px; }
+  .intro { margin: 84px 24px 38px; }
   .eyebrow { letter-spacing: 1.5px; }
   h1 { margin: 14px 0 16px; font-size: clamp(38px, 11vw, 44px); }
   .lede { max-width: 390px; font-size: 14px; }
@@ -104,10 +110,10 @@ h1 { margin: 16px 0 14px; max-width: 640px; font: 400 56px/1.04 "Iowan Old Style
   .mark { width: 32px; height: 32px; }
   .intro { margin-inline: 20px; }
   .login-controls { flex-direction: column; }
-  .login-controls button { height: 42px; }
+  .login-controls input { flex: none; width: 100%; }
 }
 
-@media (min-width: 901px) and (max-height: 760px) {
+@media (min-width: 901px) and (min-height: 541px) and (max-height: 760px) {
   .intro { margin-top: 0; }
   h1 { margin: 10px 0; }
   .login-form { margin-top: 18px; padding-top: 12px; }

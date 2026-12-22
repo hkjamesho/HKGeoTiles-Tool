@@ -4,12 +4,13 @@
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const STORE = 'hkgeotiles.config.v5';
+const compactWorkspace = matchMedia('(max-width: 1024px)');
 
 const S = {
   token: '', defaults: {}, cfg: {}, lang: localStorage.getItem('hkgeotiles.lang') || 'zh',
   catalogs: null, map: null, map3d: null, mode: null, overlay: null, lastSeq: -1, lastState: '', crop: null, indexReq: 0,
   rotating3d: false, rotationFrame: 0, rotationTime: 0, viewMode: '2d', syncingMap: false, map3dReady: false,
-  overlayRefreshPending: false,
+  overlayRefreshPending: false, scannedMbtiles: [],
 };
 
 // ---------------------------------------------------------------- i18n
@@ -237,8 +238,13 @@ function initMap() {
   m.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
   m.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
   if (window.ResizeObserver) {
-    const ro = new ResizeObserver(() => { m.resize(); S.map3d?.resize(); });
-    ro.observe(document.getElementById('map'));
+    const ro = new ResizeObserver(([entry]) => {
+      if (entry.contentRect.width && entry.contentRect.height) {
+        m.resize();
+        S.map3d?.resize();
+      }
+    });
+    ro.observe($('#map-views'));
   }
   m.on('load', () => {
     for (const id of ['index', 'plan', 'local', 'bbox', 'tile']) m.addSource(id, { type: 'geojson', data: fc() });
@@ -340,6 +346,7 @@ function showTile() {
 }
 
 function setMode(mode) {
+  if (mode) revealMap();
   S.mode = mode;
   const b = $('#mode-banner');
   b.hidden = !mode;
@@ -383,6 +390,7 @@ async function loadIndex() {
 
 function fitFeatures(features) {
   if (!features.length) return;
+  revealMap();
   const b = new maplibregl.LngLatBounds();
   features.forEach(f => f.geometry.coordinates[0].forEach(c => b.extend(c)));
   S.map.fitBounds(b, { padding: 60, maxZoom: 16, duration: 600 });
@@ -465,21 +473,22 @@ window.applyQuality = (mode, sharp) => { S.cfg.resampling = mode; S.cfg.sharpen 
 function expandDock(open) {
   $('#dock').classList.toggle('collapsed', !open);
   $('#dock-toggle').setAttribute('aria-expanded', open);
-  setTimeout(() => { S.map?.resize(); S.map3d?.resize(); }, 50);
 }
 
-function applyWorkspaceLayout(mode) {
-  const compact = matchMedia('(max-width: 900px)').matches;
-  const layout = $('.layout');
-  const next = compact ? (mode || layout.dataset.workspace || 'split') : 'split';
-  layout.dataset.workspace = next;
-  if (compact) sessionStorage.setItem('hkgeotiles.workspace', next);
-  $$('[data-workspace]').forEach(b => {
+function applyWorkspaceLayout(mode = sessionStorage.getItem('hkgeotiles.workspace')) {
+  const next = compactWorkspace.matches && ['panel', 'map'].includes(mode) ? mode : 'split';
+  $('.layout').dataset.workspace = next;
+  $$('.view-switch button').forEach(b => {
     const on = b.dataset.workspace === next;
     b.classList.toggle('on', on);
     b.setAttribute('aria-pressed', String(on));
   });
-  requestAnimationFrame(() => { S.map?.resize(); S.map3d?.resize(); });
+}
+
+function revealMap() {
+  if ($('.layout').dataset.workspace !== 'panel') return;
+  applyWorkspaceLayout('split');
+  S.map?.resize();
 }
 
 // ---------------------------------------------------------------- outputs / overlay
@@ -534,6 +543,13 @@ function manageRow(item, trashed) {
       open.textContent = t('開啟', 'Open');
       open.onclick = guard(() => loadManagedFiles(item.path));
       actions.append(open);
+    } else if (/\.mbtiles$/i.test(item.name)) {
+      const publish = document.createElement('button');
+      publish.type = 'button';
+      publish.className = 'ghost';
+      publish.textContent = t('預覽／發布', 'Preview / publish');
+      publish.onclick = guard(() => openMbtiles(item.path));
+      actions.append(publish);
     }
     const remove = document.createElement('button');
     remove.type = 'button';
@@ -571,6 +587,7 @@ async function loadOutputs() {
   } finally {
     outputsScanning = false;
   }
+  S.scannedMbtiles = j.outputs;
   const outputs = mergeOpened(j.outputs);
   if (!outputs.length) {
     if (S.overlay) removeOverlay();
@@ -651,6 +668,7 @@ function renderServiceLayers(outputs) {
   serviceEndpoint(global, 'WMTS', '/geoserver/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetCapabilities');
   serviceEndpoint(global, 'WMS', '/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities');
   serviceEndpoint(global, 'WFS', '/geoserver/ows?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0');
+  serviceEndpoint(global, 'GeoJSON', '/geoserver/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=hkgeotiles:tile_layers&outputFormat=application/geo%2Bjson');
   list.replaceChildren(...outputs.map(output => {
     const row = document.createElement('div');
     row.className = 'service-layer';
@@ -660,7 +678,8 @@ function renderServiceLayers(outputs) {
     serviceEndpoint(row, 'XYZ', output.xyz);
     serviceEndpoint(row, 'WMTS', output.wmts);
     serviceEndpoint(row, 'WMS', output.wms + `&LAYERS=${encodeURIComponent(output.id)}&CRS=EPSG:3857&BBOX=-20037508,-20037508,20037508,20037508&WIDTH=512&HEIGHT=512&FORMAT=image/png`);
-    serviceEndpoint(row, 'WFS', output.wfs);
+      serviceEndpoint(row, 'WFS', '/geoserver/ows?SERVICE=WFS&REQUEST=DescribeFeatureType&VERSION=2.0.0&typeNames=hkgeotiles:tile_layers');
+    serviceEndpoint(row, 'GeoJSON', output.wfs);
     return row;
   }));
   if (!outputs.length) {
@@ -679,6 +698,8 @@ async function openMbtiles(path) {
   const o = await api('/api/outputs/open', { path });
   S.openedMbtiles = [o, ...(S.openedMbtiles || []).filter(x => x.path !== o.path)];
   $('#browser').close();
+  renderServiceLayers(mergeOpened(S.scannedMbtiles || []));
+  guard(loadServerStatus)();
   const list = $('#outputs');
   const item = outputItem(o);
   item.classList.add('active');
@@ -697,9 +718,14 @@ function outputItem(o) {
   d.className = 'item' + (S.overlay?.path === o.path ? ' active' : '');
   d.dataset.path = o.path;
   const m = o.metadata;
-  d.innerHTML = `<div class="grow"><div><b></b></div><div class="meta"></div></div><span class="download-actions"><a class="download raw" download></a><a class="download gzip" download></a></span>`;
+  d.innerHTML = `<div class="grow"><div><b></b></div><div class="meta"></div></div><span class="download-actions"><a class="download geojson" target="_blank" rel="noopener"></a><a class="download raw" download></a><a class="download gzip" download></a></span>`;
   d.querySelector('b').textContent = o.name;
   d.querySelector('.meta').textContent = `Z${m.minzoom}–Z${m.maxzoom} · ${(m.format || 'png').toUpperCase()} · ${fmtBytes(o.size)} · ${m.hk_geotiles_resampling || ''}/${m.hk_geotiles_sharpen || ''} · ${o.path}`;
+  const geojson = d.querySelector('.download.geojson');
+  geojson.href = o.wfs;
+  geojson.textContent = 'GeoJSON';
+  geojson.title = t('開啟此 MBTiles 圖層的 WFS GeoJSON', 'Open this MBTiles layer as WFS GeoJSON');
+  geojson.onclick = e => e.stopPropagation();
   const raw = d.querySelector('.download.raw');
   raw.href = o.download;
   raw.textContent = t('原始', 'Raw');
@@ -784,6 +810,7 @@ function setViewMode(mode, fit = false) {
 function showOverlay(o, fit = true) {
   const m = S.map;
   if (!m) return;
+  if (fit) revealMap();
   // An output scan refreshes metadata and URLs, not the user's terrain camera.
   // Updating in place avoids initial-pitch flashes and initial-view resets.
   if (S.overlay?.path === o.path) {
@@ -1083,9 +1110,13 @@ async function bootWorkspace() {
   $('#overlay-off').onclick = () => { removeOverlay(); $$('#outputs .item').forEach(x => x.classList.remove('active')); };
   $('#overlay-zoom').onclick = () => S.overlay && showOverlay(S.overlay);
   $('#dock-toggle').onclick = () => expandDock($('#dock').classList.contains('collapsed'));
-  $$('[data-workspace]').forEach(b => b.onclick = () => applyWorkspaceLayout(b.dataset.workspace));
-  applyWorkspaceLayout(sessionStorage.getItem('hkgeotiles.workspace') || 'split');
-  matchMedia('(max-width: 900px)').addEventListener('change', () => applyWorkspaceLayout());
+  $$('.view-switch button').forEach(b => b.onclick = () => {
+    sessionStorage.setItem('hkgeotiles.workspace', b.dataset.workspace);
+    applyWorkspaceLayout();
+  });
+  applyWorkspaceLayout();
+  compactWorkspace.addEventListener('change', () => applyWorkspaceLayout());
+  expandDock(!compactWorkspace.matches);
 
   $('#export-cfg').onclick = () => {
     const a = document.createElement('a');
@@ -1106,11 +1137,6 @@ async function bootWorkspace() {
   bindCropCanvas();
 
   initMap();
-  if ('ResizeObserver' in window) {
-    const resizeMaps = () => requestAnimationFrame(() => { S.map?.resize(); S.map3d?.resize(); });
-    const mapResizeObserver = new ResizeObserver(resizeMaps);
-    mapResizeObserver.observe($('#map-views'));
-  }
   guard(loadCatalogs)();
   guard(loadOutputs)();
   guard(loadManagedFiles)();
@@ -1125,6 +1151,7 @@ async function bootWorkspace() {
 async function boot() {
   const session = await api('/api/auth/session');
   if (!session.authenticated) {
+    applyLang();
     const dialog = $('#admin-login');
     dialog.showModal();
     $('#login-form').onsubmit = async event => {
