@@ -280,12 +280,25 @@ dialog footer .muted { flex: 1; font-size: 12px; }
 }
 
 @media (max-width: 559px) {
-  .top { grid-template-columns: minmax(0, 1fr) auto; }
+  .top { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; padding: 4px 8px; }
   .brand { gap: 5px; font-size: 15px; }
-  .job-pill { font-size: 12px; padding-inline: 7px; }
-  .view-switch { grid-column: 1 / -1; }
+  .brand b { max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #version, .home-link { display: none; }
+  .job-pill { font-size: 12px; padding: 3px 7px; }
+  .top-actions { min-height: 34px; }
+  .top-actions button, .top-actions select { min-height: 34px; }
+  .view-switch { grid-column: 1 / -1; min-height: 34px; }
+  .view-switch button { min-height: 30px; }
   .mini span { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
   .actions .btns { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .actions button { padding-inline: 2px; }
+  .actions button { min-width: 0; padding-inline: 2px; }
   dialog footer button { padding-inline: 9px; }
+}
+
+@media (max-width: 699px) and (orientation: landscape) {
+  .top { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .top-actions { grid-column: 2; grid-row: 1; }
+  .view-switch { grid-column: 3; grid-row: 1; width: auto; }
+  .layout[data-workspace="split"] { grid-template-columns: minmax(280px, 44%) minmax(0, 56%); grid-template-rows: minmax(0, 1fr); }
+  .layout[data-workspace="split"] .side { border-right: 1px solid var(--border); border-bottom: 0; }
 }
