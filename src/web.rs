@@ -391,9 +391,13 @@ fn password_matches(app: &App, password: &str) -> bool {
         == 0
 }
 
-async fn auth_session(State(app): St, headers: HeaderMap) -> Json<Value> {
+async fn auth_session(State(app): St, headers: HeaderMap) -> Response {
     let authenticated = has_session(&app, &headers);
-    Json(json!({"authenticated": authenticated, "token": authenticated.then_some(&app.token)}))
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(json!({"authenticated": authenticated, "token": authenticated.then_some(&app.token)})),
+    )
+        .into_response()
 }
 
 async fn auth_login(
@@ -416,10 +420,13 @@ async fn auth_login(
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.eq_ignore_ascii_case("https"));
     let cookie = format!(
-        "hkgeotiles_session={session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200{}",
+        "hkgeotiles_session={session}; HttpOnly; SameSite=Lax; Path=/; Max-Age=43200{}",
         if secure { "; Secure" } else { "" }
     );
     let mut response = Json(json!({"ok": true, "token": app.token})).into_response();
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response.headers_mut().insert(
         header::SET_COOKIE,
         HeaderValue::from_str(&cookie).map_err(|e| anyhow!(e))?,
@@ -440,9 +447,7 @@ async fn auth_logout(State(app): St, headers: HeaderMap) -> Response {
     let mut response = Json(json!({"ok": true})).into_response();
     response.headers_mut().insert(
         header::SET_COOKIE,
-        HeaderValue::from_static(
-            "hkgeotiles_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0",
-        ),
+        HeaderValue::from_static("hkgeotiles_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"),
     );
     response
 }

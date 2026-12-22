@@ -29,7 +29,9 @@ function applyLang() {
 
 // ---------------------------------------------------------------- API
 async function api(path, body) {
-  const opt = body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json', 'x-app-token': S.token }, body: JSON.stringify(body) };
+  const opt = body === undefined
+    ? { credentials: 'include', cache: 'no-store' }
+    : { method: 'POST', credentials: 'include', cache: 'no-store', headers: { 'content-type': 'application/json', 'x-app-token': S.token }, body: JSON.stringify(body) };
   const r = await fetch(path, opt);
   const j = await r.json().catch(() => ({ error: r.statusText }));
   if (!r.ok || j.error) throw new Error(j.error || r.statusText);
@@ -1164,7 +1166,9 @@ async function boot() {
       try {
         const result = await api('/api/auth/login', { password: $('#admin-password').value });
         S.token = result.token;
-        location.reload();
+        const session = await api('/api/auth/session');
+        if (!session.authenticated) throw new Error('login session could not be established');
+        location.assign('/tool');
       } catch (e) {
         const invalid = /password/i.test(e.message);
         error.textContent = invalid

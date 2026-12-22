@@ -25,7 +25,7 @@ document.addEventListener('DOMContentLoaded', () => {
   loadPublicServices();
 
   const form = document.querySelector('#home-login');
-  fetch('/api/auth/session')
+  fetch('/api/auth/session', { cache: 'no-store', credentials: 'include' })
     .then(response => response.json())
     .then(session => {
       if (!session.authenticated) return;
@@ -49,12 +49,17 @@ document.addEventListener('DOMContentLoaded', () => {
     try {
       const response = await fetch('/api/auth/login', {
         method: 'POST',
+        credentials: 'include',
+        cache: 'no-store',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ password: document.querySelector('#home-password').value }),
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || 'Sign-in failed');
-      location.href = '/tool';
+      const sessionResponse = await fetch('/api/auth/session', { cache: 'no-store', credentials: 'include' });
+      const session = await sessionResponse.json().catch(() => ({ authenticated: false }));
+      if (!session.authenticated) throw new Error('login session could not be established');
+      location.assign('/tool');
     } catch (e) {
       const invalid = /password/i.test(e.message);
       error.textContent = invalid
