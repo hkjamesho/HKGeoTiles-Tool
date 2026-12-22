@@ -1166,7 +1166,10 @@ async function boot() {
         S.token = result.token;
         location.reload();
       } catch (e) {
-        error.textContent = t('密碼不正確或登入失敗。', 'Incorrect password or sign-in failed.');
+        const invalid = /password/i.test(e.message);
+        error.textContent = invalid
+          ? t('密碼不正確，請使用最新 Railway 管理員密碼。', 'Incorrect password. Use the latest Railway admin password.')
+          : t('登入失敗，請稍後重試。', 'Sign-in failed. Please try again.');
         error.hidden = false;
       }
     };

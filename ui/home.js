@@ -52,10 +52,14 @@ document.addEventListener('DOMContentLoaded', () => {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ password: document.querySelector('#home-password').value }),
       });
-      if (!response.ok) throw new Error('Sign-in failed');
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || 'Sign-in failed');
       location.href = '/tool';
-    } catch {
-      error.textContent = '登入失敗，請檢查密碼。 / Sign-in failed. Check the password.';
+    } catch (e) {
+      const invalid = /password/i.test(e.message);
+      error.textContent = invalid
+        ? '密碼不正確，請使用最新 Railway 管理員密碼。 / Incorrect password. Use the latest Railway admin password.'
+        : '登入失敗，請稍後重試。 / Sign-in failed. Please try again.';
       error.hidden = false;
     } finally {
       button.disabled = false;
