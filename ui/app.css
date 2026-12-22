@@ -23,6 +23,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .brand { display: flex; align-items: baseline; gap: 8px; font-size: 16px; }
 .logo { color: var(--accent); font-size: 20px; }
 .top-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.home-link { color: var(--accent); text-decoration: none; font-size: 13px; }
+.home-link:hover { text-decoration: underline; }
 .mini { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
 .mini select { padding: 4px 6px; }
 .job-pill { display: flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); font-size: 13px; }
@@ -73,6 +75,16 @@ details { border: 1px solid var(--border); border-radius: var(--radius); padding
 details[open] { padding-bottom: 12px; }
 summary { cursor: pointer; padding: 8px 0; font-weight: 600; }
 .code { font: 12px ui-monospace, Menlo, monospace; background: var(--panel-2); border: 1px solid var(--border); padding: 8px; border-radius: 8px; white-space: pre-wrap; word-break: break-all; }
+.service-panel { margin-top: 16px; }
+.service-url { display: block; font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--accent); overflow-wrap: anywhere; }
+.service-layers { border-top: 1px solid var(--border); margin-top: 10px; }
+.service-layer { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 12px; }
+.service-layer b { min-width: 0; overflow-wrap: anywhere; }
+.service-layer a { color: var(--accent); }
+.login-dialog { width: min(440px, 92vw); }
+.login-dialog form { padding: 20px; }
+.login-dialog h2 { font-size: 20px; margin: 0; }
+.login-error { color: var(--danger); font-size: 13px; }
 
 /* ---------- buttons ---------- */
 button { border: 1px solid var(--accent); background: var(--accent); color: #fff; border-radius: 8px; padding: 7px 14px; cursor: pointer; white-space: nowrap; }
@@ -178,4 +190,10 @@ dialog footer .muted { flex: 1; font-size: 12px; }
   .layout { grid-template-columns: 1fr; grid-template-rows: auto 60vh; height: auto; }
   .side { border-right: 0; }
   .panes { max-height: none; }
+}
+@media (max-width: 560px) {
+  .service-layer { grid-template-columns: 1fr 1fr; }
+  .service-layer b { grid-column: 1 / -1; }
+  .top { gap: 8px; padding: 0 10px; }
+  .top-actions { gap: 5px; }
 }

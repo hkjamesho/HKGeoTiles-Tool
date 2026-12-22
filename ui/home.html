@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#172421">
+<title>HKGeotiles | Hong Kong map services</title>
+<link rel="stylesheet" href="/ui/vendor/maplibre-gl.css">
+<link rel="stylesheet" href="/ui/home.css">
+<script src="/ui/vendor/maplibre-gl.js" defer></script>
+<script src="/ui/home.js" defer></script>
+</head>
+<body>
+<div id="home-map" aria-label="Map of Hong Kong"></div>
+<div class="map-veil" aria-hidden="true"></div>
+<header class="masthead">
+  <a class="wordmark" href="/" aria-label="HKGeotiles home"><span class="mark">HK</span><span>GEOTILES</span></a>
+  <nav aria-label="Map services">
+    <a href="/geoserver/gwc/service/wmts?SERVICE=WMTS&amp;REQUEST=GetCapabilities">WMTS</a>
+    <a href="/geoserver/ows?SERVICE=WFS&amp;REQUEST=GetCapabilities&amp;VERSION=2.0.0">WFS</a>
+  </nav>
+</header>
+<main class="intro">
+  <p class="eyebrow">HONG KONG · MAP DATA WORKSPACE</p>
+  <h1>Maps with<br>more ground truth.</h1>
+  <p class="lede">A living cartography of Hong Kong: terrain, aerial photography, and the maps that came before.</p>
+  <form id="home-login" class="login-form">
+    <label for="home-password">管理員登入 <span>/ Admin access</span></label>
+    <div class="login-controls">
+      <input id="home-password" type="password" autocomplete="current-password" placeholder="Admin password" required>
+      <button type="submit" aria-label="Sign in">Open tools <span aria-hidden="true">↗</span></button>
+    </div>
+    <p id="home-error" role="alert" hidden></p>
+  </form>
+</main>
+<footer class="service-rail">
+  <div><span class="rail-label">TILE SERVICE</span><a href="/geoserver/gwc/service/wmts?SERVICE=WMTS&amp;REQUEST=GetCapabilities">OGC WMTS 1.0.0 <span aria-hidden="true">↗</span></a></div>
+  <div><span class="rail-label">FEATURE SERVICE</span><a href="/geoserver/ows?SERVICE=WFS&amp;REQUEST=GetCapabilities&amp;VERSION=2.0.0">OGC WFS 2.0.0 <span aria-hidden="true">↗</span></a></div>
+  <p>Data tools for Hong Kong</p>
+</footer>
+</body>
+</html>

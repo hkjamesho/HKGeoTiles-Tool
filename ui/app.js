@@ -486,6 +486,7 @@ async function loadOutputs() {
   const outputs = mergeOpened(j.outputs);
   if (!outputs.length) {
     if (S.overlay) removeOverlay();
+    renderServiceLayers([]);
     const message = !j.exists
       ? t(`資料夾尚未建立：${j.folder}`, `Folder does not exist yet: ${j.folder}`)
       : t(`已掃描 ${j.folder}，未找到 MBTiles。可按「選擇 MBTiles…」直接開啟檔案。`, `Scanned ${j.folder}; no MBTiles found. Use “Choose MBTiles…” to open a file directly.`);
@@ -508,7 +509,36 @@ async function loadOutputs() {
       : t(`${j.errors.length} 個無效 MBTiles 已略過。`, `${j.errors.length} invalid MBTiles files were skipped.`);
     notices.push(notice);
   }
+  renderServiceLayers(outputs);
   list.replaceChildren(...notices, ...outputs.map(outputItem));
+}
+
+function renderServiceLayers(outputs) {
+  const list = $('#service-layers');
+  list.replaceChildren(...outputs.map(output => {
+    const row = document.createElement('div');
+    row.className = 'service-layer';
+    const title = document.createElement('b');
+    title.textContent = output.name;
+    const wmts = document.createElement('a');
+    wmts.href = output.wmts;
+    wmts.target = '_blank';
+    wmts.rel = 'noopener';
+    wmts.textContent = t('WMTS 圖磚範本', 'WMTS tile template');
+    const wfs = document.createElement('a');
+    wfs.href = output.wfs;
+    wfs.target = '_blank';
+    wfs.rel = 'noopener';
+    wfs.textContent = t('WFS 圖層範圍', 'WFS layer footprint');
+    row.append(title, wmts, wfs);
+    return row;
+  }));
+  if (!outputs.length) {
+    const empty = document.createElement('p');
+    empty.className = 'hint';
+    empty.textContent = t('尚未載入圖磚。請重新整理輸出清單。', 'No tile layers are registered yet. Refresh outputs to load them.');
+    list.append(empty);
+  }
 }
 
 function mergeOpened(scanned) {
@@ -838,13 +868,13 @@ async function loadCatalogs() {
   renderHistorical(); renderSurveyYears(); renderTownEditions();
 }
 
-async function boot() {
+async function bootWorkspace() {
   const theme = localStorage.getItem('hkgeotiles.theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
   document.documentElement.dataset.theme = theme;
   const savedBase = localStorage.getItem('hkgeotiles.basemap');
   $('#basemap').value = BASEMAPS[savedBase] ? savedBase : 'landsd';
   const st = await api('/api/state');
-  S.token = st.token; S.defaults = st.defaults;
+  S.defaults = st.defaults;
   S.catalogs = { survey: [], historical: st.historical || [] };
   $('#version').textContent = 'v' + st.version;
   let saved = {};
@@ -860,6 +890,7 @@ async function boot() {
   });
   $('#lang').onclick = () => { S.lang = S.lang === 'en' ? 'zh' : 'en'; localStorage.setItem('hkgeotiles.lang', S.lang); applyLang(); };
   $('#theme').onclick = () => { const d = document.documentElement; d.dataset.theme = d.dataset.theme === 'dark' ? 'light' : 'dark'; localStorage.setItem('hkgeotiles.theme', d.dataset.theme); S.map?.setPaintProperty('bg', 'background-color', d.dataset.theme === 'dark' ? '#11161c' : '#eef1f4'); };
+  $('#logout').onclick = guard(async () => { await api('/api/auth/logout', {}); location.href = '/'; });
   $('#basemap').onchange = () => setBasemap();
   $('#hist-filter').oninput = renderHistorical;
   $$('.draw').forEach(b => b.onclick = () => setMode(S.mode === 'bbox' ? null : 'bbox'));
@@ -882,6 +913,10 @@ async function boot() {
   $('#refresh-index').onclick = guard(() => runAction('refresh'));
   $('#local-scan').onclick = guard(localScan);
   $('#outputs-refresh').onclick = guard(loadOutputs);
+  $('#wmts-capabilities').href = '/geoserver/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetCapabilities';
+  $('#wmts-capabilities').textContent = location.origin + $('#wmts-capabilities').getAttribute('href');
+  $('#wfs-capabilities').href = '/geoserver/ows?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0';
+  $('#wfs-capabilities').textContent = location.origin + $('#wfs-capabilities').getAttribute('href');
   $('#open-mbtiles').onclick = guard(() => browse('preview-mbtiles', 'mbtiles'));
   $('#open-work').onclick = guard(async () => {
     const opened = await api('/api/open', { path: S.cfg.work });
@@ -932,6 +967,30 @@ async function boot() {
     if ($('.tabs button[data-tab="output"]')?.classList.contains('active')) guard(loadOutputs)();
   }, 5000);
   poll();
+}
+
+async function boot() {
+  const session = await api('/api/auth/session');
+  if (!session.authenticated) {
+    const dialog = $('#admin-login');
+    dialog.showModal();
+    $('#login-form').onsubmit = async event => {
+      event.preventDefault();
+      const error = $('#login-error');
+      error.hidden = true;
+      try {
+        const result = await api('/api/auth/login', { password: $('#admin-password').value });
+        S.token = result.token;
+        location.reload();
+      } catch (e) {
+        error.textContent = t('密碼不正確或登入失敗。', 'Incorrect password or sign-in failed.');
+        error.hidden = false;
+      }
+    };
+    return;
+  }
+  S.token = session.token || '';
+  await bootWorkspace();
 }
 
 document.addEventListener('DOMContentLoaded', () => guard(boot)());

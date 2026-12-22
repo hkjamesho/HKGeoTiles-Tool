@@ -15,6 +15,7 @@
   <div class="brand"><span class="logo" aria-hidden="true">◳</span><b>HKGeotiles Tool</b><span id="version" class="muted"></span></div>
   <div class="job-pill" id="job-pill" data-state="idle"><span class="dot"></span><span id="job-pill-text" data-t="待命|Idle"></span></div>
   <div class="top-actions">
+    <a class="home-link" href="/" data-t="首頁|Home"></a>
     <label class="mini"><span data-t="底圖|Basemap"></span>
       <select id="basemap">
         <option value="landsd" data-t="地政總署地形圖|LandsD topographic"></option>
@@ -24,6 +25,7 @@
       </select></label>
     <button id="lang" class="ghost" title="Language">EN</button>
     <button id="theme" class="ghost" title="Theme" aria-label="Theme">◐</button>
+    <button id="logout" class="ghost" data-t="登出|Sign out"></button>
   </div>
 </header>
 
@@ -254,6 +256,15 @@
 
     <h3 data-t="輸出檔案|Outputs"></h3>
     <div class="btns"><button type="button" class="ghost" id="outputs-refresh" data-t="重新整理|Refresh"></button><button type="button" class="ghost" id="open-mbtiles" data-t="選擇 MBTiles…|Choose MBTiles…"></button><button type="button" class="ghost" id="open-work" data-t="開啟資料夾|Open folder"></button></div>
+    <details class="service-panel" open>
+      <summary data-t="圖磚與 WFS 服務|Tile & WFS services"></summary>
+      <p class="hint" data-t="WMTS 服務能力|WMTS capabilities"></p>
+      <a id="wmts-capabilities" class="service-url" target="_blank" rel="noopener"></a>
+      <p class="hint" data-t="WFS 服務能力|WFS capabilities"></p>
+      <a id="wfs-capabilities" class="service-url" target="_blank" rel="noopener"></a>
+      <p class="hint" data-t="已發布圖層|Published layers"></p>
+      <div id="service-layers" class="service-layers"></div>
+    </details>
     <div class="list" id="outputs"></div>
   </section>
 
@@ -357,6 +368,15 @@
     <div class="inline"><button type="button" class="ghost" id="browser-up">↑</button><input id="browser-path" spellcheck="false"><button type="button" class="ghost" id="browser-go" data-t="前往|Go"></button></div>
     <ul id="browser-list"></ul>
     <footer><span class="muted" id="browser-hint"></span><button value="cancel" class="ghost" data-t="取消|Cancel"></button><button type="button" id="browser-pick" class="primary" data-t="選擇此資料夾|Use this folder"></button></footer>
+  </form>
+</dialog>
+<dialog id="admin-login" class="login-dialog">
+  <form id="login-form">
+    <h2 data-t="管理員登入|Admin sign in"></h2>
+    <p class="hint" data-t="登入以管理圖磚、WFS 服務及轉磚工作。|Sign in to manage tile services, WFS, and processing jobs."></p>
+    <label class="field"><span data-t="管理員密碼|Admin password"></span><input id="admin-password" type="password" autocomplete="current-password" required></label>
+    <p id="login-error" class="login-error" role="alert" hidden></p>
+    <button type="submit" class="primary" data-t="登入|Sign in"></button>
   </form>
 </dialog>
 </body>

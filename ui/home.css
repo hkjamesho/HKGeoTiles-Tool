@@ -1,0 +1,65 @@
+:root {
+  color-scheme: dark;
+  --ink: #f4f4ed;
+  --muted: #c3ccc4;
+  --line: rgba(244, 244, 237, .3);
+  --accent: #c7e579;
+  font: 15px/1.5 "Avenir Next", Avenir, "PingFang TC", sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { overflow: hidden; background: #172421; color: var(--ink); }
+a { color: inherit; }
+#home-map { position: fixed; inset: 0; background: #263b36; }
+.map-veil { position: fixed; inset: 0; pointer-events: none; background: linear-gradient(90deg, rgba(13, 27, 24, .93) 0%, rgba(13, 27, 24, .78) 34%, rgba(13, 27, 24, .16) 76%, rgba(13, 27, 24, .08) 100%), linear-gradient(0deg, rgba(13, 27, 24, .74), transparent 25%); }
+.masthead { position: absolute; z-index: 2; top: 0; left: 0; right: 0; height: 76px; padding: 0 5.2vw; display: flex; align-items: center; border-bottom: 1px solid var(--line); }
+.wordmark { display: flex; align-items: center; gap: 12px; text-decoration: none; font-size: 13px; font-weight: 700; letter-spacing: 1.5px; }
+.mark { width: 35px; height: 35px; display: grid; place-items: center; border: 1px solid var(--accent); color: var(--accent); font: 700 12px Georgia, serif; letter-spacing: 0; }
+.masthead nav { margin-left: auto; display: flex; gap: 24px; padding: 9px 13px; border: 1px solid var(--line); background: rgba(13, 27, 24, .82); }
+.masthead nav a { color: var(--ink); font-size: 12px; text-decoration: none; }
+.masthead nav a:hover, .service-rail a:hover { color: var(--accent); }
+.intro { position: absolute; z-index: 1; left: 12.5vw; top: 19vh; width: min(660px, 78vw); animation: reveal .65s ease-out both; }
+.eyebrow, .rail-label { color: var(--accent); font-size: 10px; font-weight: 700; letter-spacing: 2px; }
+h1 { margin: 16px 0 14px; max-width: 640px; font: 400 56px/1.04 "Iowan Old Style", "Palatino Linotype", Georgia, serif; letter-spacing: 0; }
+.lede { max-width: 480px; margin: 0; color: var(--muted); font-size: 15px; line-height: 1.8; }
+.login-form { width: min(430px, 100%); margin-top: 26px; padding-top: 16px; border-top: 1px solid var(--line); }
+.login-form label { display: block; margin-bottom: 9px; font-size: 13px; }
+.login-form label span { color: var(--muted); }
+.login-controls { display: flex; gap: 8px; }
+.login-controls input { flex: 1; min-width: 0; height: 44px; padding: 0 12px; border: 1px solid rgba(244,244,237,.45); border-radius: 2px; background: rgba(12, 24, 21, .58); color: var(--ink); font: inherit; }
+.login-controls input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.login-controls button { border: 0; border-radius: 2px; padding: 0 16px; background: var(--accent); color: #172421; font: 600 13px "Avenir Next", Avenir, sans-serif; cursor: pointer; white-space: nowrap; }
+.login-controls button:hover { background: #d7ed9f; }
+#home-error { margin: 8px 0 0; color: #ffb6a8; font-size: 13px; }
+.service-rail { position: absolute; z-index: 1; right: 5.2vw; bottom: 0; left: 5.2vw; min-height: 82px; display: flex; align-items: center; gap: 48px; border-top: 1px solid var(--line); animation: reveal .7s .12s ease-out both; }
+.service-rail div { display: flex; flex-direction: column; gap: 3px; }
+.service-rail a { font: 14px Georgia, serif; text-decoration: none; }
+.service-rail a span { color: var(--accent); }
+.service-rail p { margin-left: auto; color: var(--muted); font-size: 11px; }
+.maplibregl-ctrl-attrib { background: rgba(15, 29, 26, .72) !important; color: #e8eee8 !important; }
+.maplibregl-ctrl-attrib a { color: var(--accent) !important; }
+.maplibregl-ctrl-top-right { top: 82px !important; right: 24px !important; }
+.maplibregl-ctrl-bottom-right { bottom: 88px !important; right: 5.2vw !important; }
+@keyframes reveal { from { opacity: 0; transform: translateY(9px); } to { opacity: 1; transform: translateY(0); } }
+@media (max-width: 650px) {
+  .masthead { height: 64px; padding: 0 20px; }
+  .masthead nav { gap: 16px; }
+  .intro { left: 24px; top: 15vh; width: calc(100vw - 48px); }
+  h1 { font-size: 40px; }
+  .lede { max-width: 360px; font-size: 14px; }
+  .service-rail { left: 20px; right: 20px; min-height: 96px; gap: 20px; }
+  .service-rail a { font-size: 12px; }
+  .service-rail p { display: none; }
+  .maplibregl-ctrl-top-right { top: 72px !important; right: 12px !important; }
+  .maplibregl-ctrl-bottom-right { bottom: 102px !important; right: 20px !important; }
+}
+@media (max-width: 390px) {
+  .login-controls { flex-direction: column; }
+  .login-controls button { height: 42px; }
+}
+@media (max-height: 760px) {
+  .intro { top: 14vh; }
+  h1 { font-size: 46px; margin: 10px 0; }
+  .login-form { margin-top: 18px; padding-top: 12px; }
+  .service-rail { min-height: 70px; }
+}

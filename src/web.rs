@@ -23,6 +23,7 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 #[derive(RustEmbed)]
 #[folder = "ui/"]
@@ -34,6 +35,8 @@ pub struct App {
     lan: bool,
     port: u16,
     tiles: Mutex<HashMap<String, Arc<Reader>>>,
+    admin_hash: Option<[u8; 32]>,
+    sessions: Mutex<HashMap<String, Instant>>,
 }
 
 type St = State<Arc<App>>;
@@ -66,6 +69,7 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'sta
 
 /// Reject DNS-rebinding (foreign Host) and cross-site POSTs without the launch token.
 async fn guard(State(app): St, req: Request, next: Next) -> Response {
+    let path = req.uri().path();
     let host = req
         .headers()
         .get(header::HOST)
@@ -75,7 +79,17 @@ async fn guard(State(app): St, req: Request, next: Next) -> Response {
     if !app.lan && !matches!(name, "127.0.0.1" | "localhost" | "[::1]") {
         return (StatusCode::FORBIDDEN, "host not allowed").into_response();
     }
+    let auth_public = matches!(path, "/api/auth/login" | "/api/auth/session");
+    let admin_path = path.starts_with("/api/") || path.starts_with("/quality/");
+    if admin_path && !auth_public && !has_session(&app, req.headers()) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "admin login required"})),
+        )
+            .into_response();
+    }
     if req.method() == Method::POST
+        && path != "/api/auth/login"
         && req
             .headers()
             .get("x-app-token")
@@ -97,7 +111,12 @@ async fn guard(State(app): St, req: Request, next: Next) -> Response {
 pub fn router(app: Arc<App>) -> Router {
     Router::new()
         .route("/", get(index))
+        .route("/health", get(health))
+        .route("/tool", get(tool))
         .route("/ui/{*path}", get(static_file))
+        .route("/api/auth/login", post(auth_login))
+        .route("/api/auth/session", get(auth_session))
+        .route("/api/auth/logout", post(auth_logout))
         .route("/api/state", get(state))
         .route("/api/catalogs", post(catalogs))
         .route("/api/index", post(index_geojson))
@@ -116,6 +135,10 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/quality/{job}/{file}", get(quality_file))
         .route("/tiles/{id}/tilejson.json", get(tilejson))
         .route("/tiles/{id}/{z}/{x}/{y}", get(tile))
+        .route("/wmts", get(wmts))
+        .route("/geoserver/gwc/service/wmts", get(wmts))
+        .route("/wfs", get(wfs))
+        .route("/geoserver/ows", get(ows))
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)
 }
@@ -138,6 +161,19 @@ fn embedded(path: &str) -> Response {
 }
 
 async fn index() -> Response {
+    let mut r = embedded("home.html");
+    r.headers_mut().insert(
+        "content-security-policy",
+        HeaderValue::from_static("default-src 'self'; img-src 'self' data: blob: https:; connect-src 'self' https:; worker-src blob:; style-src 'self' 'unsafe-inline'; script-src 'self'"),
+    );
+    r
+}
+
+async fn health() -> &'static str {
+    "ok"
+}
+
+async fn tool() -> Response {
     let mut r = embedded("index.html");
     r.headers_mut().insert(
         "content-security-policy",
@@ -152,10 +188,96 @@ async fn static_file(AxPath(path): AxPath<String>) -> Response {
 
 async fn state(State(app): St) -> Json<Value> {
     Json(json!({
-        "app": "HKGeotiles Tool", "version": env!("CARGO_PKG_VERSION"), "token": app.token,
+        "app": "HKGeotiles Tool", "version": env!("CARGO_PKG_VERSION"),
         "public": app.lan, "defaults": Config::default(), "attribution": crate::ATTRIBUTION, "os": std::env::consts::OS,
         "historical": sources::historical_catalog().unwrap_or_default(),
     }))
+}
+
+fn has_session(app: &App, headers: &HeaderMap) -> bool {
+    let Some(cookie) = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()) else {
+        return false;
+    };
+    let Some(session) = cookie.split(';').find_map(|part| {
+        let (key, value) = part.trim().split_once('=')?;
+        (key == "hkgeotiles_session").then_some(value)
+    }) else {
+        return false;
+    };
+    let now = Instant::now();
+    let mut sessions = app.sessions.lock();
+    sessions.retain(|_, expires| *expires > now);
+    sessions.contains_key(session)
+}
+
+#[derive(Deserialize)]
+struct LoginBody {
+    password: String,
+}
+
+fn password_matches(app: &App, password: &str) -> bool {
+    let Some(expected) = app.admin_hash else {
+        return false;
+    };
+    let actual: [u8; 32] = Sha256::digest(password.as_bytes()).into();
+    actual
+        .iter()
+        .zip(expected.iter())
+        .fold(0u8, |diff, (a, b)| diff | (a ^ b))
+        == 0
+}
+
+async fn auth_session(State(app): St, headers: HeaderMap) -> Json<Value> {
+    let authenticated = has_session(&app, &headers);
+    Json(json!({"authenticated": authenticated, "token": authenticated.then_some(&app.token)}))
+}
+
+async fn auth_login(
+    State(app): St,
+    headers: HeaderMap,
+    Json(body): Json<LoginBody>,
+) -> ApiResult<Response> {
+    if !password_matches(&app, &body.password) {
+        return Err(anyhow!("invalid admin password").into());
+    }
+    let session = new_token();
+    app.sessions.lock().insert(
+        session.clone(),
+        Instant::now() + Duration::from_secs(12 * 60 * 60),
+    );
+    let secure = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.eq_ignore_ascii_case("https"));
+    let cookie = format!(
+        "hkgeotiles_session={session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200{}",
+        if secure { "; Secure" } else { "" }
+    );
+    let mut response = Json(json!({"ok": true, "token": app.token})).into_response();
+    response.headers_mut().insert(
+        header::SET_COOKIE,
+        HeaderValue::from_str(&cookie).map_err(|e| anyhow!(e))?,
+    );
+    Ok(response)
+}
+
+async fn auth_logout(State(app): St, headers: HeaderMap) -> Response {
+    if let Some(cookie) = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()) {
+        if let Some(session) = cookie.split(';').find_map(|part| {
+            let (key, value) = part.trim().split_once('=')?;
+            (key == "hkgeotiles_session").then_some(value)
+        }) {
+            app.sessions.lock().remove(session);
+        }
+    }
+    let mut response = Json(json!({"ok": true})).into_response();
+    response.headers_mut().insert(
+        header::SET_COOKIE,
+        HeaderValue::from_static(
+            "hkgeotiles_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0",
+        ),
+    );
+    response
 }
 
 #[derive(Deserialize)]
@@ -263,11 +385,18 @@ fn register(app: &App, p: &Path) -> Result<Value> {
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| format!("{}-{}", d.as_secs(), d.subsec_nanos()))
         .unwrap_or_else(|| "unknown".into());
+    let wmts_format = match r.format().to_ascii_lowercase().as_str() {
+        "jpeg" | "jpg" => "image/jpeg",
+        "webp" => "image/webp",
+        _ => "image/png",
+    };
     Ok(json!({
         "id": id, "path": p.display().to_string(), "name": p.file_name().unwrap().to_string_lossy(),
         "size": m.len(), "modified": modified.map(|t| chrono::DateTime::<chrono::Local>::from(t).to_rfc3339()),
         "metadata": r.metadata, "tiles": format!("/tiles/{id}/{{z}}/{{x}}/{{y}}?v={}-{}", m.len(), revision),
         "download": format!("/api/outputs/{id}/download"),
+        "wmts": format!("/geoserver/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER={id}&STYLE=default&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={{TileMatrix}}&TILEROW={{TileRow}}&TILECOL={{TileCol}}&FORMAT={wmts_format}"),
+        "wfs": "/geoserver/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=hkgeotiles:tile_layers&outputFormat=application/json",
     }))
 }
 
@@ -554,6 +683,238 @@ async fn tilejson(State(app): St, AxPath(id): AxPath<String>, headers: HeaderMap
     })))
 }
 
+fn xml_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+fn query_value<'a>(query: &'a HashMap<String, String>, key: &str) -> Option<&'a str> {
+    query
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(key))
+        .map(|(_, v)| v.as_str())
+}
+
+fn wmts_capabilities(app: &App, base: &str) -> String {
+    let layers = app
+        .tiles
+        .lock()
+        .iter()
+        .map(|(id, reader)| {
+            let name = reader
+                .metadata
+                .get("name")
+                .map(String::as_str)
+                .unwrap_or(id);
+            let format = match reader.format().to_ascii_lowercase().as_str() {
+                "jpeg" | "jpg" => "image/jpeg",
+                "webp" => "image/webp",
+                _ => "image/png",
+            };
+            format!(
+                "<Layer><ows:Title>{}</ows:Title><ows:Identifier>{}</ows:Identifier><Style isDefault=\"true\"><ows:Identifier>default</ows:Identifier></Style><Format>{format}</Format><TileMatrixSetLink><TileMatrixSet>GoogleMapsCompatible</TileMatrixSet></TileMatrixSetLink><ResourceURL format=\"{format}\" resourceType=\"tile\" template=\"{base}?SERVICE=WMTS&amp;REQUEST=GetTile&amp;VERSION=1.0.0&amp;LAYER={id}&amp;STYLE=default&amp;TILEMATRIXSET=GoogleMapsCompatible&amp;TILEMATRIX={{TileMatrix}}&amp;TILEROW={{TileRow}}&amp;TILECOL={{TileCol}}&amp;FORMAT={format}\"/></Layer>",
+                xml_escape(name),
+                xml_escape(id)
+            )
+        })
+        .collect::<String>();
+    let matrices = (0..=22)
+        .map(|z| {
+            let width = 1u32 << z;
+            let scale = 559_082_264.028_717_8 / f64::from(width);
+            format!(
+                "<TileMatrix><ows:Identifier>{z}</ows:Identifier><ScaleDenominator>{scale:.12}</ScaleDenominator><TopLeftCorner>-20037508.342789244 20037508.342789244</TopLeftCorner><TileWidth>256</TileWidth><TileHeight>256</TileHeight><MatrixWidth>{width}</MatrixWidth><MatrixHeight>{width}</MatrixHeight></TileMatrix>"
+            )
+        })
+        .collect::<String>();
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Capabilities xmlns=\"http://www.opengis.net/wmts/1.0\" xmlns:ows=\"http://www.opengis.net/ows/1.1\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" version=\"1.0.0\"><ows:ServiceIdentification><ows:Title>HKGeotiles WMTS</ows:Title><ows:ServiceType>OGC WMTS</ows:ServiceType><ows:ServiceTypeVersion>1.0.0</ows:ServiceTypeVersion></ows:ServiceIdentification><ows:OperationsMetadata><ows:Operation name=\"GetCapabilities\"><ows:DCP><ows:HTTP><ows:Get xlink:href=\"{base}\"/></ows:HTTP></ows:DCP></ows:Operation><ows:Operation name=\"GetTile\"><ows:DCP><ows:HTTP><ows:Get xlink:href=\"{base}\"/></ows:HTTP></ows:DCP></ows:Operation></ows:OperationsMetadata><Contents>{layers}<TileMatrixSet><ows:Title>Google Maps Compatible</ows:Title><ows:Identifier>GoogleMapsCompatible</ows:Identifier><ows:SupportedCRS>urn:ogc:def:crs:EPSG::3857</ows:SupportedCRS>{matrices}</TileMatrixSet></Contents></Capabilities>"
+    )
+}
+
+async fn wmts(
+    State(app): St,
+    Query(query): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    let scheme = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| matches!(*v, "http" | "https"))
+        .unwrap_or("http");
+    let base = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .map(|host| format!("{scheme}://{host}/geoserver/gwc/service/wmts"))
+        .unwrap_or_else(|| format!("http://127.0.0.1:{}/wmts", app.port));
+    let request = query_value(&query, "REQUEST").unwrap_or("GetCapabilities");
+    if request.eq_ignore_ascii_case("GetCapabilities") {
+        return (
+            [
+                (header::CONTENT_TYPE, "application/xml; charset=utf-8"),
+                (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+            ],
+            wmts_capabilities(&app, &xml_escape(&base)),
+        )
+            .into_response();
+    }
+    if !request.eq_ignore_ascii_case("GetTile")
+        || query_value(&query, "SERVICE").is_some_and(|s| !s.eq_ignore_ascii_case("WMTS"))
+        || query_value(&query, "TILEMATRIXSET")
+            .is_some_and(|s| !s.eq_ignore_ascii_case("GoogleMapsCompatible"))
+    {
+        return (StatusCode::BAD_REQUEST, "unsupported WMTS request").into_response();
+    }
+    let Some(id) = query_value(&query, "LAYER") else {
+        return (StatusCode::BAD_REQUEST, "missing LAYER").into_response();
+    };
+    let parsed = (
+        query_value(&query, "TILEMATRIX").and_then(|v| v.parse::<u8>().ok()),
+        query_value(&query, "TILECOL").and_then(|v| v.parse::<u32>().ok()),
+        query_value(&query, "TILEROW").and_then(|v| v.parse::<u32>().ok()),
+    );
+    let (Some(z), Some(x), Some(y)) = parsed else {
+        return (StatusCode::BAD_REQUEST, "invalid tile matrix coordinates").into_response();
+    };
+    tile(State(app), AxPath((id.to_string(), z, x, y.to_string()))).await
+}
+
+fn wfs_capabilities(base: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><wfs:WFS_Capabilities xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:ows="http://www.opengis.net/ows/1.1" xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:xlink="http://www.w3.org/1999/xlink" version="2.0.0"><ows:ServiceIdentification><ows:Title>HKGeotiles WFS</ows:Title><ows:ServiceType>WFS</ows:ServiceType><ows:ServiceTypeVersion>2.0.0</ows:ServiceTypeVersion></ows:ServiceIdentification><ows:OperationsMetadata><ows:Operation name="GetCapabilities"><ows:DCP><ows:HTTP><ows:Get xlink:href="{base}"/></ows:HTTP></ows:DCP></ows:Operation><ows:Operation name="DescribeFeatureType"><ows:DCP><ows:HTTP><ows:Get xlink:href="{base}"/></ows:HTTP></ows:DCP></ows:Operation><ows:Operation name="GetFeature"><ows:DCP><ows:HTTP><ows:Get xlink:href="{base}"/></ows:HTTP></ows:DCP><ows:Parameter name="outputFormat"><ows:AllowedValues><ows:Value>application/json</ows:Value><ows:Value>application/geo+json</ows:Value></ows:AllowedValues></ows:Parameter></ows:Operation></ows:OperationsMetadata><wfs:FeatureTypeList><wfs:FeatureType><wfs:Name>hkgeotiles:tile_layers</wfs:Name><wfs:Title>Published tile layer footprints</wfs:Title><wfs:DefaultCRS>urn:ogc:def:crs:OGC:1.3:CRS84</wfs:DefaultCRS></wfs:FeatureType></wfs:FeatureTypeList></wfs:WFS_Capabilities>"#
+    )
+}
+
+async fn wfs(
+    State(app): St,
+    Query(query): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    let scheme = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| matches!(*v, "http" | "https"))
+        .unwrap_or("http");
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("127.0.0.1");
+    let base = format!("{scheme}://{host}/wfs");
+    let request = query_value(&query, "REQUEST").unwrap_or("GetCapabilities");
+    if request.eq_ignore_ascii_case("GetCapabilities") {
+        return (
+            [
+                (header::CONTENT_TYPE, "application/xml; charset=utf-8"),
+                (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+            ],
+            wfs_capabilities(&xml_escape(&base)),
+        )
+            .into_response();
+    }
+    if request.eq_ignore_ascii_case("DescribeFeatureType") {
+        let schema = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><xsd:schema xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\" xmlns:gml=\"http://www.opengis.net/gml/3.2\" xmlns:hkgeotiles=\"https://hkgeotiles.local/feature\" targetNamespace=\"https://hkgeotiles.local/feature\" elementFormDefault=\"qualified\"><xsd:import namespace=\"http://www.opengis.net/gml/3.2\" schemaLocation=\"http://schemas.opengis.net/gml/3.2.1/gml.xsd\"/><xsd:element name=\"tile_layers\" type=\"hkgeotiles:tile_layersType\" substitutionGroup=\"gml:AbstractFeature\"/><xsd:complexType name=\"tile_layersType\"><xsd:complexContent><xsd:extension base=\"gml:AbstractFeatureType\"><xsd:sequence><xsd:element name=\"name\" type=\"xsd:string\"/><xsd:element name=\"format\" type=\"xsd:string\"/><xsd:element name=\"minzoom\" type=\"xsd:integer\"/><xsd:element name=\"maxzoom\" type=\"xsd:integer\"/><xsd:element name=\"tile_url\" type=\"xsd:string\"/><xsd:element name=\"geometry\" type=\"gml:PolygonPropertyType\"/></xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType></xsd:schema>";
+        return (
+            [
+                (header::CONTENT_TYPE, "application/xml; charset=utf-8"),
+                (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+            ],
+            schema,
+        )
+            .into_response();
+    }
+    if !request.eq_ignore_ascii_case("GetFeature") {
+        return (StatusCode::BAD_REQUEST, "unsupported WFS request").into_response();
+    }
+    let type_name = query_value(&query, "TYPENAMES")
+        .or_else(|| query_value(&query, "TYPENAME"))
+        .unwrap_or("hkgeotiles:tile_layers");
+    if !type_name.eq_ignore_ascii_case("hkgeotiles:tile_layers")
+        && !type_name.eq_ignore_ascii_case("tile_layers")
+    {
+        return (StatusCode::BAD_REQUEST, "unknown feature type").into_response();
+    }
+    if query_value(&query, "OUTPUTFORMAT").is_some_and(|format| {
+        !format.eq_ignore_ascii_case("application/json")
+            && !format.eq_ignore_ascii_case("application/geo+json")
+    }) {
+        return (
+            StatusCode::BAD_REQUEST,
+            "supported output formats: application/json, application/geo+json",
+        )
+            .into_response();
+    }
+    let limit = query_value(&query, "COUNT")
+        .or_else(|| query_value(&query, "MAXFEATURES"))
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(1000)
+        .min(1000);
+    let features = app
+        .tiles
+        .lock()
+        .iter()
+        .filter_map(|(id, reader)| {
+            let bounds: Vec<f64> = reader
+                .metadata
+                .get("bounds")?
+                .split(',')
+                .filter_map(|v| v.parse().ok())
+                .collect();
+            if bounds.len() != 4 {
+                return None;
+            }
+            let ring = vec![
+                json!([bounds[0], bounds[1]]),
+                json!([bounds[2], bounds[1]]),
+                json!([bounds[2], bounds[3]]),
+                json!([bounds[0], bounds[3]]),
+                json!([bounds[0], bounds[1]]),
+            ];
+            Some(json!({
+                "type": "Feature",
+                "id": id,
+                "properties": {
+                    "id": id,
+                    "name": reader.metadata.get("name"),
+                    "format": reader.format(),
+                    "minzoom": reader.metadata.get("minzoom"),
+                    "maxzoom": reader.metadata.get("maxzoom"),
+                    "tile_url": format!("/tiles/{id}/{{z}}/{{x}}/{{y}}")
+                },
+                "geometry": {"type": "Polygon", "coordinates": [ring]}
+            }))
+        })
+        .take(limit)
+        .collect::<Vec<_>>();
+    (
+        [
+            (header::CONTENT_TYPE, "application/json; charset=utf-8"),
+            (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+        ],
+        Json(json!({"type": "FeatureCollection", "features": features})),
+    )
+        .into_response()
+}
+
+async fn ows(
+    State(app): St,
+    Query(query): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    match query_value(&query, "SERVICE").unwrap_or("WFS") {
+        service if service.eq_ignore_ascii_case("WMTS") => {
+            wmts(State(app), Query(query), headers).await
+        }
+        service if service.eq_ignore_ascii_case("WFS") => {
+            wfs(State(app), Query(query), headers).await
+        }
+        _ => (StatusCode::BAD_REQUEST, "unsupported OGC service").into_response(),
+    }
+}
+
 async fn tile(
     State(app): St,
     AxPath((id, z, x, y)): AxPath<(String, u8, u32, String)>,
@@ -604,6 +965,12 @@ async fn shutdown() {
 }
 
 pub fn serve(host: &str, port: u16, browser: bool, public: bool) -> Result<()> {
+    let (admin_password, generated_password) = match std::env::var("HKGEOTILES_ADMIN_PASSWORD") {
+        Ok(password) if !password.is_empty() => (password, false),
+        _ if public => bail!("HKGEOTILES_ADMIN_PASSWORD must be set for public deployments"),
+        _ => (new_token(), true),
+    };
+    let admin_hash: [u8; 32] = Sha256::digest(admin_password.as_bytes()).into();
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
@@ -619,12 +986,17 @@ pub fn serve(host: &str, port: u16, browser: bool, public: bool) -> Result<()> {
             lan: public,
             port,
             tiles: Mutex::default(),
+            admin_hash: Some(admin_hash),
+            sessions: Mutex::default(),
         });
         let url = format!("http://127.0.0.1:{port}/");
         eprintln!(
             "HKGeotiles Tool {} — {url}  (Ctrl+C to quit)",
             env!("CARGO_PKG_VERSION")
         );
+        if generated_password {
+            eprintln!("Admin password (this run only): {admin_password}");
+        }
         if browser {
             let _ = open::that_detached(&url);
         }
@@ -644,7 +1016,7 @@ pub fn serve_mbtiles(file: &Path, port: u16, lan: bool) -> Result<()> {
     rt.block_on(async move {
         let host = if lan { "0.0.0.0" } else { "127.0.0.1" };
         let listener = tokio::net::TcpListener::bind(format!("{host}:{port}")).await?;
-        let app = Arc::new(App { jobs: Jobs::default(), token: new_token(), lan, port, tiles: Mutex::default() });
+        let app = Arc::new(App { jobs: Jobs::default(), token: new_token(), lan, port, tiles: Mutex::default(), admin_hash: None, sessions: Mutex::default() });
         let info = register(&app, &p)?;
         eprintln!("Serving {} ({} tiles)", p.display(), app.tiles.lock().values().next().map(|r| r.count().unwrap_or(0)).unwrap_or(0));
         eprintln!("XYZ:      http://{host}:{port}/tiles/{}/{{z}}/{{x}}/{{y}}", info["id"].as_str().unwrap());
@@ -660,4 +1032,105 @@ pub fn serve_mbtiles(file: &Path, port: u16, lan: bool) -> Result<()> {
         axum::serve(listener, r).with_graceful_shutdown(shutdown()).await?;
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_app(path: &Path) -> (Arc<App>, String) {
+        let db = rusqlite::Connection::open(path).unwrap();
+        db.execute_batch(
+            "CREATE TABLE metadata (name TEXT PRIMARY KEY, value TEXT);
+             CREATE TABLE tiles (zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB);
+             INSERT INTO metadata VALUES ('name', 'Test layer');
+             INSERT INTO metadata VALUES ('format', 'png');
+             INSERT INTO metadata VALUES ('minzoom', '0');
+             INSERT INTO metadata VALUES ('maxzoom', '0');
+             INSERT INTO metadata VALUES ('bounds', '113,22,115,24');
+             INSERT INTO tiles VALUES (0, 0, 0, X'74696c652d64617461');",
+        )
+        .unwrap();
+        drop(db);
+        let app = Arc::new(App {
+            jobs: Jobs::default(),
+            token: new_token(),
+            lan: true,
+            port: 8765,
+            tiles: Mutex::default(),
+            admin_hash: None,
+            sessions: Mutex::default(),
+        });
+        let output = register(&app, path).unwrap();
+        (app, output["id"].as_str().unwrap().to_string())
+    }
+
+    #[tokio::test]
+    async fn wmts_tiles_and_wfs_features_use_registered_mbtiles() {
+        let temp = tempfile::tempdir().unwrap();
+        let (app, id) = test_app(&temp.path().join("test.mbtiles"));
+
+        let capabilities = wmts(
+            State(app.clone()),
+            Query(HashMap::from([
+                ("SERVICE".into(), "WMTS".into()),
+                ("REQUEST".into(), "GetCapabilities".into()),
+            ])),
+            HeaderMap::new(),
+        )
+        .await;
+        let capabilities = axum::body::to_bytes(capabilities.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(String::from_utf8_lossy(&capabilities).contains(&id));
+
+        let tile = wmts(
+            State(app.clone()),
+            Query(HashMap::from([
+                ("SERVICE".into(), "WMTS".into()),
+                ("REQUEST".into(), "GetTile".into()),
+                ("LAYER".into(), id),
+                ("TILEMATRIXSET".into(), "GoogleMapsCompatible".into()),
+                ("TILEMATRIX".into(), "0".into()),
+                ("TILEROW".into(), "0".into()),
+                ("TILECOL".into(), "0".into()),
+            ])),
+            HeaderMap::new(),
+        )
+        .await;
+        assert_eq!(tile.status(), StatusCode::OK);
+        assert_eq!(
+            axum::body::to_bytes(tile.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .as_ref(),
+            b"tile-data"
+        );
+
+        let features = wfs(
+            State(app),
+            Query(HashMap::from([
+                ("SERVICE".into(), "WFS".into()),
+                ("REQUEST".into(), "GetFeature".into()),
+                ("typeNames".into(), "hkgeotiles:tile_layers".into()),
+                ("outputFormat".into(), "application/json".into()),
+            ])),
+            HeaderMap::new(),
+        )
+        .await;
+        let features = axum::body::to_bytes(features.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let collection: Value = serde_json::from_slice(&features).unwrap();
+        assert_eq!(collection["features"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            collection["features"][0]["properties"]["name"],
+            "Test layer"
+        );
+    }
+
+    #[test]
+    fn xml_values_are_escaped() {
+        assert_eq!(xml_escape("a&<b>\"'"), "a&amp;&lt;b&gt;&quot;&apos;");
+    }
 }
