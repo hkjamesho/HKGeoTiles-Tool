@@ -562,7 +562,7 @@ async fn shutdown() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
-pub fn serve(host: &str, port: u16, browser: bool) -> Result<()> {
+pub fn serve(host: &str, port: u16, browser: bool, public: bool) -> Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
@@ -575,7 +575,7 @@ pub fn serve(host: &str, port: u16, browser: bool) -> Result<()> {
         let app = Arc::new(App {
             jobs: Jobs::default(),
             token: new_token(),
-            lan: false,
+            lan: public,
             port,
             tiles: Mutex::default(),
         });

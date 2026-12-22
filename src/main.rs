@@ -78,7 +78,19 @@ fn main() -> Result<()> {
         port: 8765,
         no_browser: false,
     }) {
-        Cmd::Serve { port, no_browser } => web::serve("127.0.0.1", port, !no_browser),
+        Cmd::Serve { port, no_browser } => {
+            let public = std::env::var_os("PORT").is_some();
+            let port = std::env::var("PORT")
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(port);
+            web::serve(
+                if public { "0.0.0.0" } else { "127.0.0.1" },
+                port,
+                !no_browser && !public,
+                public,
+            )
+        }
         Cmd::Run { config, action } => {
             let c: sources::Config = serde_json::from_slice(&std::fs::read(&config)?)?;
             let ctx = jobs::Ctx::detached();
