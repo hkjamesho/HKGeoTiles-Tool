@@ -78,8 +78,10 @@ details[open] { padding-bottom: 12px; }
 summary { cursor: pointer; padding: 8px 0; font-weight: 600; }
 .code { font: 12px ui-monospace, Menlo, monospace; background: var(--panel-2); border: 1px solid var(--border); padding: 8px; border-radius: 8px; white-space: pre-wrap; word-break: break-all; }
 .service-panel { margin-top: 16px; }
-.server-status { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--border); font-size: 12.5px; }
-.server-status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.server-status { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 7px 0 7px 16px; border-bottom: 1px solid var(--border); font-size: 12.5px; }
+.server-status span { max-width: 100%; }
+.server-status span:last-child { flex-basis: 100%; }
+.server-status::before { content: ""; position: absolute; left: 0; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 .server-status[data-state="online"]::before { background: var(--ok); }
 .server-status span { color: var(--muted); }
 .service-global, .service-layers { border-top: 1px solid var(--border); margin-top: 8px; }

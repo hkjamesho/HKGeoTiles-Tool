@@ -657,8 +657,10 @@ async function loadServerStatus() {
   const state = document.createElement('b');
   state.textContent = status.status === 'online' ? t('在線', 'Online') : t('離線', 'Offline');
   const detail = document.createElement('span');
-  detail.textContent = `v${status.version} · ${status.registered_layers} ${t('個圖層', 'layers')}`;
-  box.replaceChildren(state, detail);
+  detail.textContent = `v${status.version} · ${status.mbtiles} MBTiles · WFS ${status.wfs ? 'ON' : 'OFF'} · ${Number(status.total_tiles || 0).toLocaleString()} ${t('圖磚', 'tiles')}`;
+  const suggestion = document.createElement('span');
+  suggestion.textContent = status.suggestion || '';
+  box.replaceChildren(state, detail, suggestion);
 }
 
 function renderServiceLayers(outputs) {

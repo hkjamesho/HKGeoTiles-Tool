@@ -194,9 +194,13 @@ async fn public_services(State(app): St, headers: HeaderMap) -> Json<Value> {
         .and_then(|v| v.to_str().ok())
         .unwrap_or("127.0.0.1");
     let base = format!("{scheme}://{host}");
-    let layers = app
-        .tiles
-        .lock()
+    let tiles = app.tiles.lock();
+    let mbtiles_count = tiles.len();
+    let total_tiles = tiles
+        .values()
+        .filter_map(|reader| reader.count().ok())
+        .sum::<u64>();
+    let layers = tiles
         .iter()
         .map(|(id, reader)| {
             let format = match reader.format().to_ascii_lowercase().as_str() {
@@ -214,10 +218,21 @@ async fn public_services(State(app): St, headers: HeaderMap) -> Json<Value> {
             })
         })
         .collect::<Vec<_>>();
+    let suggestion = if mbtiles_count == 0 {
+        "Add an MBTiles file to publish XYZ, WMTS, WMS and WFS GeoJSON services."
+    } else if total_tiles == 0 {
+        "Registered MBTiles are empty. Rebuild or verify the tile database."
+    } else {
+        "Publish verified MBTiles; refresh status after adding or removing files."
+    };
     Json(json!({
         "status": "online",
         "version": env!("CARGO_PKG_VERSION"),
-        "registered_layers": layers.len(),
+        "registered_layers": mbtiles_count,
+        "mbtiles": mbtiles_count,
+        "wfs": mbtiles_count > 0,
+        "total_tiles": total_tiles,
+        "suggestion": suggestion,
         "endpoints": {
             "wmts": format!("{base}/geoserver/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetCapabilities"),
             "wms": format!("{base}/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities"),
@@ -398,10 +413,27 @@ async fn job(State(app): St) -> Json<Value> {
 }
 
 async fn server_status(State(app): St) -> Json<Value> {
+    let tiles = app.tiles.lock();
+    let mbtiles = tiles.len();
+    let total_tiles = tiles
+        .values()
+        .filter_map(|reader| reader.count().ok())
+        .sum::<u64>();
+    let suggestion = if mbtiles == 0 {
+        "尚未註冊 MBTiles；請重新整理輸出或開啟 MBTiles。"
+    } else if total_tiles == 0 {
+        "已註冊檔案但沒有圖磚；請核對 MBTiles 或重新打包。"
+    } else {
+        "服務正常；可繼續預覽、下載或透過 WFS GeoJSON 查詢圖層。"
+    };
     Json(json!({
         "status": "online",
         "version": env!("CARGO_PKG_VERSION"),
-        "registered_layers": app.tiles.lock().len(),
+        "registered_layers": mbtiles,
+        "mbtiles": mbtiles,
+        "wfs": mbtiles > 0,
+        "total_tiles": total_tiles,
+        "suggestion": suggestion,
         "job": serde_json::to_value(app.jobs.status()).unwrap_or_default(),
     }))
 }
@@ -1656,6 +1688,10 @@ mod tests {
         let Json(services) = public_services(State(app), headers).await;
         assert_eq!(services["status"], "online");
         assert_eq!(services["registered_layers"], 1);
+        assert_eq!(services["mbtiles"], 1);
+        assert_eq!(services["wfs"], true);
+        assert_eq!(services["total_tiles"], 1);
+        assert!(services["suggestion"].is_string());
         let layer = &services["layers"][0];
         assert_eq!(layer["id"], id);
         for protocol in ["xyz", "wmts", "wms", "wfs"] {

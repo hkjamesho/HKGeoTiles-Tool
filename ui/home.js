@@ -72,9 +72,13 @@ async function loadPublicServices() {
     const data = await response.json();
     status.dataset.state = data.status;
     document.querySelector('#home-status-text').textContent = data.status.toUpperCase();
-    document.querySelector('#home-status-detail').textContent = `v${data.version} · ${data.registered_layers} layer${data.registered_layers === 1 ? '' : 's'}`;
+    document.querySelector('#home-status-detail').textContent = `v${data.version} · ${data.mbtiles} MBTiles · WFS ${data.wfs ? 'ON' : 'OFF'} · ${Number(data.total_tiles || 0).toLocaleString()} tiles`;
 
     services.replaceChildren();
+    const summary = document.createElement('div');
+    summary.className = 'geoserver-summary';
+    summary.innerHTML = `<div><span>GeoServer</span><b>${data.status.toUpperCase()}</b></div><div><span>MBTiles</span><b>${data.mbtiles}</b></div><div><span>WFS</span><b>${data.wfs ? 'ON' : 'OFF'}</b></div><div><span>Total tiles</span><b>${Number(data.total_tiles || 0).toLocaleString()}</b></div><p>${data.suggestion}</p>`;
+    services.append(summary);
     const global = document.createElement('div');
     global.className = 'home-service-global';
     addHomeEndpoint(global, 'WMS', data.endpoints.wms);
