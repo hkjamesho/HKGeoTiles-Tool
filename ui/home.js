@@ -21,7 +21,8 @@ document.addEventListener('DOMContentLoaded', () => {
       layers: [{ id: 'landsd', type: 'raster', source: 'landsd' }],
     },
   });
-  map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+  map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-left');
+  loadPublicServices();
 
   const form = document.querySelector('#home-login');
   fetch('/api/auth/session')
@@ -61,3 +62,78 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 });
+
+async function loadPublicServices() {
+  const status = document.querySelector('#home-status');
+  const services = document.querySelector('#home-services');
+  try {
+    const response = await fetch('/public/services');
+    if (!response.ok) throw new Error('Service status unavailable');
+    const data = await response.json();
+    status.dataset.state = data.status;
+    document.querySelector('#home-status-text').textContent = data.status.toUpperCase();
+    document.querySelector('#home-status-detail').textContent = `v${data.version} · ${data.registered_layers} layer${data.registered_layers === 1 ? '' : 's'}`;
+
+    services.replaceChildren();
+    const global = document.createElement('div');
+    global.className = 'home-service-global';
+    addHomeEndpoint(global, 'WMS', data.endpoints.wms);
+    addHomeEndpoint(global, 'WMTS', data.endpoints.wmts);
+    addHomeEndpoint(global, 'WFS', data.endpoints.wfs);
+    if (!data.layers.length) {
+      const empty = document.createElement('p');
+      empty.className = 'home-service-empty';
+      empty.textContent = 'XYZ: no tile layers registered';
+      global.prepend(empty);
+    }
+    services.append(global);
+    for (const layer of data.layers) {
+      const row = document.createElement('div');
+      row.className = 'home-layer';
+      const title = document.createElement('b');
+      title.textContent = layer.name;
+      row.append(title);
+      for (const kind of ['XYZ', 'WMTS', 'WMS', 'WFS']) {
+        addHomeEndpoint(row, kind, layer[kind.toLowerCase()]);
+      }
+      services.append(row);
+    }
+  } catch {
+    status.dataset.state = 'offline';
+    document.querySelector('#home-status-text').textContent = 'UNAVAILABLE';
+    document.querySelector('#home-status-detail').textContent = 'Service status unavailable';
+    services.replaceChildren();
+    const empty = document.createElement('p');
+    empty.className = 'home-service-empty';
+    empty.textContent = 'Service endpoints are temporarily unavailable.';
+    services.append(empty);
+  }
+}
+
+function addHomeEndpoint(parent, kind, url) {
+  const row = document.createElement('div');
+  row.className = 'home-endpoint';
+  const label = document.createElement('b');
+  label.textContent = kind;
+  const link = document.createElement('a');
+  link.href = url;
+  link.textContent = url;
+  link.target = '_blank';
+  link.rel = 'noopener';
+  const copy = document.createElement('button');
+  copy.type = 'button';
+  copy.className = 'home-copy';
+  copy.textContent = 'Copy';
+  copy.setAttribute('aria-label', `Copy ${kind} endpoint`);
+  copy.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      copy.textContent = 'Copied';
+      setTimeout(() => { copy.textContent = 'Copy'; }, 1400);
+    } catch {
+      copy.textContent = 'Unavailable';
+    }
+  };
+  row.append(label, link, copy);
+  parent.append(row);
+}

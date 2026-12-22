@@ -244,7 +244,21 @@ fn is_zip(b: &[u8]) -> bool {
     b.starts_with(b"PK\x03\x04") || b.starts_with(b"PK\x05\x06") || b.starts_with(b"PK\x07\x08")
 }
 
-/// Download `url` to `tmp` (3 attempts, adaptive pacing, HTML error-page detection).
+fn human_bytes(bytes: u64) -> String {
+    const UNITS: [(&str, f64); 4] = [
+        ("GB", 1_073_741_824.0),
+        ("MB", 1_048_576.0),
+        ("KB", 1_024.0),
+        ("B", 1.0),
+    ];
+    let (unit, divisor) = UNITS
+        .into_iter()
+        .find(|(_, d)| bytes as f64 >= *d)
+        .unwrap_or(("B", 1.0));
+    format!("{:.2} {unit}", bytes as f64 / divisor)
+}
+
+/// Download `url` to `tmp` with retries, adaptive pacing, and error-page detection.
 pub fn fetch_file(url: &str, tmp: &Path, label: &str, ctx: &Ctx, guard: &Guard) -> Result<()> {
     let mut last: Option<anyhow::Error> = None;
     for attempt in 1..=3u32 {
@@ -265,7 +279,8 @@ pub fn fetch_file(url: &str, tmp: &Path, label: &str, ctx: &Ctx, guard: &Guard) 
             let total = r.content_length();
             let mut f = std::fs::File::create(tmp)?;
             let mut buf = vec![0u8; 1 << 20];
-            let (mut count, mut tick) = (0u64, Instant::now());
+            let started = Instant::now();
+            let (mut count, mut tick, mut tick_count) = (0u64, started, 0u64);
             loop {
                 ctx.check()?;
                 let n = r
@@ -276,12 +291,23 @@ pub fn fetch_file(url: &str, tmp: &Path, label: &str, ctx: &Ctx, guard: &Guard) 
                 }
                 f.write_all(&buf[..n])?;
                 count += n as u64;
-                if tick.elapsed() >= Duration::from_secs(5) {
+                let now = Instant::now();
+                if now.duration_since(tick) >= Duration::from_secs(5) {
+                    let elapsed = now.duration_since(started).as_secs_f64().max(0.1);
+                    let recent_elapsed = now.duration_since(tick).as_secs_f64().max(0.1);
+                    let average = count as f64 / elapsed;
+                    let recent = (count - tick_count) as f64 / recent_elapsed;
                     ctx.log(&format!(
-                        "下載中 {label}：{count} bytes{}",
-                        total.map(|t| format!(" / {t}")).unwrap_or_default()
+                        "下載中 {label}：{}{} · {:.2} MB/s（平均 {:.2} MB/s）",
+                        human_bytes(count),
+                        total
+                            .map(|t| format!(" / {}", human_bytes(t)))
+                            .unwrap_or_default(),
+                        recent / 1_048_576.0,
+                        average / 1_048_576.0,
                     ));
-                    tick = Instant::now();
+                    tick = now;
+                    tick_count = count;
                 }
             }
             f.sync_all()?;
@@ -561,6 +587,10 @@ pub fn download(
     std::fs::create_dir_all(dest.parent().unwrap())?;
     std::fs::rename(&stage, &dest)?;
     let raw = originals.join(&raw_name);
+    if raw.exists() {
+        std::fs::remove_file(&raw)
+            .with_context(|| format!("移除未完成的舊下載：{}", raw.display()))?;
+    }
     std::fs::rename(&tmp, &raw)?;
     let m = Marker {
         url: url.into(),
@@ -654,6 +684,7 @@ pub fn download_many(
         }
     });
     ctx.check()?;
+    ctx.progress(items.len() as u64, items.len() as u64);
     if let Some(e) = fatal.into_inner() {
         return Err(e);
     }

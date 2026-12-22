@@ -62,6 +62,23 @@ pub struct PackInfo {
     pub tiles: u64,
 }
 
+fn replace_file(partial: &Path, final_path: &Path) -> Result<()> {
+    let backup = final_path.with_extension("mbtiles.backup");
+    let _ = std::fs::remove_file(&backup);
+    if final_path.exists() {
+        std::fs::rename(final_path, &backup)
+            .with_context(|| format!("備份舊 MBTiles：{}", final_path.display()))?;
+    }
+    if let Err(error) = std::fs::rename(partial, final_path) {
+        if backup.exists() {
+            let _ = std::fs::rename(&backup, final_path);
+        }
+        return Err(error).with_context(|| format!("發佈 MBTiles：{}", final_path.display()));
+    }
+    let _ = std::fs::remove_file(backup);
+    Ok(())
+}
+
 /// Pack an XYZ directory into `out_dir/{name}-Z{min}-Z{max}.mbtiles` (atomic, integrity-checked).
 pub fn pack(
     xyz: &Path,
@@ -180,7 +197,8 @@ pub fn pack(
         }
         db.close().map_err(|(_, e)| e)?;
     }
-    std::fs::rename(&partial, &out)?;
+    replace_file(&partial, &out)?;
+    ctx.progress(total as u64, total as u64);
     ctx.log(&format!("MBTiles 完成：{}", out.display()));
     Ok(PackInfo {
         path: out,
@@ -295,5 +313,11 @@ mod tests {
         assert_eq!(r.tile(3, 6, 3).unwrap().as_deref(), Some(&b"tile"[..]));
         assert_eq!(r.metadata["minzoom"], "3");
         assert_eq!(r.count().unwrap(), 1);
+        drop(r);
+
+        std::fs::write(xyz.join("3/6/3.png"), b"updated").unwrap();
+        let repacked = pack(&xyz, dir.path(), "Map", &[], &Ctx::detached()).unwrap();
+        let r = Reader::open(&repacked.path).unwrap();
+        assert_eq!(r.tile(3, 6, 3).unwrap().as_deref(), Some(&b"updated"[..]));
     }
 }

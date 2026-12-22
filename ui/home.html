@@ -20,23 +20,32 @@
     <a href="/geoserver/ows?SERVICE=WFS&amp;REQUEST=GetCapabilities&amp;VERSION=2.0.0">WFS</a>
   </nav>
 </header>
-<main class="intro">
-  <p class="eyebrow">HONG KONG · MAP DATA WORKSPACE</p>
-  <h1>Maps with<br>more ground truth.</h1>
-  <p class="lede">A living cartography of Hong Kong: terrain, aerial photography, and the maps that came before.</p>
-  <form id="home-login" class="login-form">
-    <label for="home-password">管理員登入 <span>/ Admin access</span></label>
-    <div class="login-controls">
-      <input id="home-password" type="password" autocomplete="current-password" placeholder="Admin password" required>
-      <button type="submit" aria-label="Sign in">Open tools <span aria-hidden="true">↗</span></button>
+<main class="home-layout">
+  <section class="intro">
+    <p class="eyebrow">HONG KONG · MAP DATA WORKSPACE</p>
+    <h1>Maps with<br>more ground truth.</h1>
+    <p class="lede">A living cartography of Hong Kong: terrain, aerial photography, and the maps that came before.</p>
+    <form id="home-login" class="login-form">
+      <label for="home-password">管理員登入 <span>/ Admin access</span></label>
+      <div class="login-controls">
+        <input id="home-password" type="password" autocomplete="current-password" placeholder="Admin password" required>
+        <button type="submit" aria-label="Sign in">Open tools <span aria-hidden="true">↗</span></button>
+      </div>
+      <p id="home-error" role="alert" hidden></p>
+    </form>
+  </section>
+  <aside class="service-rail" id="services" aria-label="Server status and public service endpoints">
+    <header class="service-heading">
+      <p class="eyebrow">PUBLIC SERVICES</p>
+      <div id="home-status" class="home-status" data-state="loading" role="status">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span><span class="rail-label">SERVER STATUS</span><strong id="home-status-text">CHECKING</strong><small id="home-status-detail"></small></span>
+      </div>
+    </header>
+    <div id="home-services" class="home-services" aria-label="XYZ, WMTS, WMS, and WFS endpoints">
+      <p class="home-service-loading">Loading service endpoints...</p>
     </div>
-    <p id="home-error" role="alert" hidden></p>
-  </form>
+  </aside>
 </main>
-<footer class="service-rail">
-  <div><span class="rail-label">TILE SERVICE</span><a href="/geoserver/gwc/service/wmts?SERVICE=WMTS&amp;REQUEST=GetCapabilities">OGC WMTS 1.0.0 <span aria-hidden="true">↗</span></a></div>
-  <div><span class="rail-label">FEATURE SERVICE</span><a href="/geoserver/ows?SERVICE=WFS&amp;REQUEST=GetCapabilities&amp;VERSION=2.0.0">OGC WFS 2.0.0 <span aria-hidden="true">↗</span></a></div>
-  <p>Data tools for Hong Kong</p>
-</footer>
 </body>
 </html>

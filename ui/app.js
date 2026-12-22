@@ -236,6 +236,10 @@ function initMap() {
   });
   m.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
   m.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
+  if (window.ResizeObserver) {
+    const ro = new ResizeObserver(() => { m.resize(); S.map3d?.resize(); });
+    ro.observe(document.getElementById('map'));
+  }
   m.on('load', () => {
     for (const id of ['index', 'plan', 'local', 'bbox', 'tile']) m.addSource(id, { type: 'geojson', data: fc() });
     m.addLayer({ id: 'index-fill', type: 'fill', source: 'index', paint: { 'fill-color': yearColor(COLORS.index), 'fill-opacity': 0.16 } });
@@ -461,7 +465,21 @@ window.applyQuality = (mode, sharp) => { S.cfg.resampling = mode; S.cfg.sharpen 
 function expandDock(open) {
   $('#dock').classList.toggle('collapsed', !open);
   $('#dock-toggle').setAttribute('aria-expanded', open);
-  setTimeout(() => S.map?.resize(), 50);
+  setTimeout(() => { S.map?.resize(); S.map3d?.resize(); }, 50);
+}
+
+function applyWorkspaceLayout(mode) {
+  const compact = matchMedia('(max-width: 900px)').matches;
+  const layout = $('.layout');
+  const next = compact ? (mode || layout.dataset.workspace || 'split') : 'split';
+  layout.dataset.workspace = next;
+  if (compact) sessionStorage.setItem('hkgeotiles.workspace', next);
+  $$('[data-workspace]').forEach(b => {
+    const on = b.dataset.workspace === next;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+  requestAnimationFrame(() => { S.map?.resize(); S.map3d?.resize(); });
 }
 
 // ---------------------------------------------------------------- outputs / overlay
@@ -1065,6 +1083,9 @@ async function bootWorkspace() {
   $('#overlay-off').onclick = () => { removeOverlay(); $$('#outputs .item').forEach(x => x.classList.remove('active')); };
   $('#overlay-zoom').onclick = () => S.overlay && showOverlay(S.overlay);
   $('#dock-toggle').onclick = () => expandDock($('#dock').classList.contains('collapsed'));
+  $$('[data-workspace]').forEach(b => b.onclick = () => applyWorkspaceLayout(b.dataset.workspace));
+  applyWorkspaceLayout(sessionStorage.getItem('hkgeotiles.workspace') || 'split');
+  matchMedia('(max-width: 900px)').addEventListener('change', () => applyWorkspaceLayout());
 
   $('#export-cfg').onclick = () => {
     const a = document.createElement('a');
@@ -1085,6 +1106,11 @@ async function bootWorkspace() {
   bindCropCanvas();
 
   initMap();
+  if ('ResizeObserver' in window) {
+    const resizeMaps = () => requestAnimationFrame(() => { S.map?.resize(); S.map3d?.resize(); });
+    const mapResizeObserver = new ResizeObserver(resizeMaps);
+    mapResizeObserver.observe($('#map-views'));
+  }
   guard(loadCatalogs)();
   guard(loadOutputs)();
   guard(loadManagedFiles)();

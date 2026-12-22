@@ -114,6 +114,7 @@ pub fn router(app: Arc<App>) -> Router {
     Router::new()
         .route("/", get(index))
         .route("/health", get(health))
+        .route("/public/services", get(public_services))
         .route("/tool", get(tool))
         .route("/ui/{*path}", get(static_file))
         .route("/api/auth/login", post(auth_login))
@@ -180,6 +181,50 @@ async fn index() -> Response {
 
 async fn health() -> &'static str {
     "ok"
+}
+
+async fn public_services(State(app): St, headers: HeaderMap) -> Json<Value> {
+    let scheme = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| matches!(*v, "http" | "https"))
+        .unwrap_or("http");
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("127.0.0.1");
+    let base = format!("{scheme}://{host}");
+    let layers = app
+        .tiles
+        .lock()
+        .iter()
+        .map(|(id, reader)| {
+            let format = match reader.format().to_ascii_lowercase().as_str() {
+                "jpeg" | "jpg" => "image/jpeg",
+                "webp" => "image/webp",
+                _ => "image/png",
+            };
+            json!({
+                "id": id,
+                "name": reader.metadata.get("name").map(String::as_str).unwrap_or(id),
+                "xyz": format!("{base}/tiles/{id}/{{z}}/{{x}}/{{y}}"),
+                "wmts": format!("{base}/geoserver/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER={id}&STYLE=default&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={{TileMatrix}}&TILEROW={{TileRow}}&TILECOL={{TileCol}}&FORMAT={format}"),
+                "wms": format!("{base}/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS={id}&CRS=EPSG:3857&BBOX=-20037508,-20037508,20037508,20037508&WIDTH=512&HEIGHT=512&FORMAT={format}"),
+                "wfs": format!("{base}/geoserver/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=hkgeotiles%3Atile_layers&outputFormat=application%2Fjson")
+            })
+        })
+        .collect::<Vec<_>>();
+    Json(json!({
+        "status": "online",
+        "version": env!("CARGO_PKG_VERSION"),
+        "registered_layers": layers.len(),
+        "endpoints": {
+            "wmts": format!("{base}/geoserver/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetCapabilities"),
+            "wms": format!("{base}/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities"),
+            "wfs": format!("{base}/geoserver/ows?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0")
+        },
+        "layers": layers
+    }))
 }
 
 async fn tool() -> Response {
@@ -1558,6 +1603,24 @@ mod tests {
             collection["features"][0]["properties"]["name"],
             "Test layer"
         );
+    }
+
+    #[tokio::test]
+    async fn public_services_lists_status_and_copyable_protocol_urls() {
+        let temp = tempfile::tempdir().unwrap();
+        let (app, id) = test_app(&temp.path().join("public.mbtiles"));
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, HeaderValue::from_static("maps.example"));
+        headers.insert("x-forwarded-proto", HeaderValue::from_static("https"));
+        let Json(services) = public_services(State(app), headers).await;
+        assert_eq!(services["status"], "online");
+        assert_eq!(services["registered_layers"], 1);
+        let layer = &services["layers"][0];
+        assert_eq!(layer["id"], id);
+        for protocol in ["xyz", "wmts", "wms", "wfs"] {
+            let endpoint = layer[protocol].as_str().unwrap();
+            assert!(endpoint.starts_with("https://maps.example/"));
+        }
     }
 
     #[tokio::test]
