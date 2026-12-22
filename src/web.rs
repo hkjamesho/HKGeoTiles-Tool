@@ -143,6 +143,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/quality/{job}/{file}", get(quality_file))
         .route("/tiles/{id}/tilejson.json", get(tilejson))
         .route("/tiles/{id}/{z}/{x}/{y}", get(tile))
+        .route("/xyz/{id}/{z}/{x}/{y}", get(tile))
         .route("/wmts", get(wmts))
         .route("/geoserver/gwc/service/wmts", get(wmts))
         .route("/wms", get(wms))
@@ -211,7 +212,7 @@ async fn public_services(State(app): St, headers: HeaderMap) -> Json<Value> {
             json!({
                 "id": id,
                 "name": reader.metadata.get("name").map(String::as_str).unwrap_or(id),
-                "xyz": format!("{base}/tiles/{id}/{{z}}/{{x}}/{{y}}"),
+                "xyz": format!("{base}/xyz/{id}/{{z}}/{{x}}/{{y}}"),
                 "wmts": format!("{base}/geoserver/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER={id}&STYLE=default&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={{TileMatrix}}&TILEROW={{TileRow}}&TILECOL={{TileCol}}&FORMAT={format}"),
                 "wms": format!("{base}/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS={id}&CRS=EPSG:3857&BBOX=-20037508,-20037508,20037508,20037508&WIDTH=512&HEIGHT=512&FORMAT={format}"),
                 "wfs": format!("{base}/geoserver/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=hkgeotiles%3Atile_layers&outputFormat=application%2Fgeo%2Bjson&CQL_FILTER=id%3D%27{id}%27")
@@ -234,6 +235,7 @@ async fn public_services(State(app): St, headers: HeaderMap) -> Json<Value> {
         "total_tiles": total_tiles,
         "suggestion": suggestion,
         "endpoints": {
+            "xyz": format!("{base}/xyz/{{layer_id}}/{{z}}/{{x}}/{{y}}"),
             "wmts": format!("{base}/geoserver/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetCapabilities"),
             "wms": format!("{base}/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities"),
             "wfs": format!("{base}/geoserver/ows?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0")
@@ -489,7 +491,7 @@ fn register(app: &App, p: &Path) -> Result<Value> {
         "id": id, "path": p.display().to_string(), "name": p.file_name().unwrap().to_string_lossy(),
         "size": m.len(), "modified": modified.map(|t| chrono::DateTime::<chrono::Local>::from(t).to_rfc3339()),
         "metadata": r.metadata, "tiles": format!("/tiles/{id}/{{z}}/{{x}}/{{y}}?v={}-{}", m.len(), revision),
-        "xyz": format!("/tiles/{id}/{{z}}/{{x}}/{{y}}"),
+        "xyz": format!("/xyz/{id}/{{z}}/{{x}}/{{y}}"),
         "download": format!("/api/outputs/{id}/download"),
         "download_gzip": format!("/api/outputs/{id}/download-gzip"),
         "wmts": format!("/geoserver/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER={id}&STYLE=default&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={{TileMatrix}}&TILEROW={{TileRow}}&TILECOL={{TileCol}}&FORMAT={wmts_format}"),
@@ -953,6 +955,11 @@ fn reader(app: &App, id: &str) -> Option<Arc<Reader>> {
 async fn tilejson(State(app): St, AxPath(id): AxPath<String>, headers: HeaderMap) -> ApiResult {
     let r = reader(&app, &id).ok_or_else(|| anyhow!("unknown tileset"))?;
     let m = &r.metadata;
+    let scheme = headers
+        .get("x-forwarded-proto")
+        .and_then(|h| h.to_str().ok())
+        .filter(|v| matches!(*v, "http" | "https"))
+        .unwrap_or("http");
     let host = headers
         .get(header::HOST)
         .and_then(|h| h.to_str().ok())
@@ -964,7 +971,7 @@ async fn tilejson(State(app): St, AxPath(id): AxPath<String>, headers: HeaderMap
         .unwrap_or_default();
     Ok(Json(json!({
         "tilejson": "3.0.0", "name": m.get("name"), "attribution": m.get("attribution"),
-        "tiles": [format!("http://{host}/tiles/{id}/{{z}}/{{x}}/{{y}}")],
+        "tiles": [format!("{scheme}://{host}/xyz/{id}/{{z}}/{{x}}/{{y}}")],
         "minzoom": m.get("minzoom").and_then(|v| v.parse::<u8>().ok()).unwrap_or(0),
         "maxzoom": m.get("maxzoom").and_then(|v| v.parse::<u8>().ok()).unwrap_or(22),
         "bounds": if bounds.len() == 4 { json!(bounds) } else { Value::Null },
@@ -1012,7 +1019,7 @@ fn wmts_capabilities(app: &App, base: &str) -> String {
             )
         })
         .collect::<String>();
-    let matrices = (0..=22)
+    let matrices = (0..=30)
         .map(|z| {
             let width = 1u32 << z;
             let scale = 559_082_264.028_717_8 / f64::from(width);
@@ -1067,9 +1074,10 @@ async fn wmts(
         query_value(&query, "TILECOL").and_then(|v| v.parse::<u32>().ok()),
         query_value(&query, "TILEROW").and_then(|v| v.parse::<u32>().ok()),
     );
-    let (Some(z), Some(x), Some(y)) = parsed else {
+    let (Some(z), Some(x), Some(tms_y)) = parsed else {
         return (StatusCode::BAD_REQUEST, "invalid tile matrix coordinates").into_response();
     };
+    let y = (1u32 << z.min(31)) - 1 - tms_y;
     tile(State(app), AxPath((id.to_string(), z, x, y.to_string()))).await
 }
 
@@ -1430,6 +1438,42 @@ async fn ows(
     }
 }
 
+fn overzoom_tile(r: &Reader, z: u8, x: u32, y: u32) -> Result<Option<Vec<u8>>> {
+    let maxzoom = r
+        .metadata
+        .get("maxzoom")
+        .and_then(|v| v.parse::<u8>().ok())
+        .unwrap_or(22)
+        .clamp(0, 30);
+    if z <= maxzoom {
+        return r.tile(z, x, y);
+    }
+    let delta = z.saturating_sub(maxzoom);
+    if delta > 8 || z > 30 {
+        return Ok(None);
+    }
+    let scale = 1u32 << delta;
+    let px = x / scale;
+    let py = y / scale;
+    let Some(parent) = r.tile(maxzoom, px, py)? else {
+        return Ok(None);
+    };
+    let image_format = match r.format().to_ascii_lowercase().as_str() {
+        "jpeg" | "jpg" => ImageFormat::Jpeg,
+        "webp" => ImageFormat::WebP,
+        _ => ImageFormat::Png,
+    };
+    let source = image::load_from_memory(&parent)?.to_rgba8();
+    let sub = 256u32 / scale;
+    let left = (x % scale) * sub;
+    let top = (y % scale) * sub;
+    let quadrant = imageops::crop_imm(&source, left, top, sub, sub).to_image();
+    let enlarged = imageops::resize(&quadrant, 256, 256, imageops::FilterType::Lanczos3);
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    DynamicImage::ImageRgba8(enlarged).write_to(&mut cursor, image_format)?;
+    Ok(Some(cursor.into_inner()))
+}
+
 async fn tile(
     State(app): St,
     AxPath((id, z, x, y)): AxPath<(String, u8, u32, String)>,
@@ -1445,7 +1489,7 @@ async fn tile(
         return StatusCode::BAD_REQUEST.into_response();
     }
     let fmt = r.format().to_ascii_lowercase();
-    match tokio::task::spawn_blocking(move || r.tile(z, x, y)).await {
+    match tokio::task::spawn_blocking(move || overzoom_tile(&r, z, x, y)).await {
         Ok(Ok(Some(data))) => {
             let mime = match fmt.as_str() {
                 "webp" => "image/webp",
@@ -1562,8 +1606,20 @@ mod tests {
              INSERT INTO metadata VALUES ('format', 'png');
              INSERT INTO metadata VALUES ('minzoom', '0');
              INSERT INTO metadata VALUES ('maxzoom', '0');
-             INSERT INTO metadata VALUES ('bounds', '113,22,115,24');
-             INSERT INTO tiles VALUES (0, 0, 0, X'74696c652d64617461');",
+             INSERT INTO metadata VALUES ('bounds', '113,22,115,24');",
+        )
+        .unwrap();
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        DynamicImage::ImageRgba8(RgbaImage::from_pixel(
+            256,
+            256,
+            image::Rgba([40, 120, 200, 255]),
+        ))
+        .write_to(&mut cursor, ImageFormat::Png)
+        .unwrap();
+        db.execute(
+            "INSERT INTO tiles VALUES (0, 0, 0, ?1)",
+            rusqlite::params![cursor.into_inner()],
         )
         .unwrap();
         drop(db);
@@ -1614,13 +1670,30 @@ mod tests {
         )
         .await;
         assert_eq!(tile.status(), StatusCode::OK);
-        assert_eq!(
-            axum::body::to_bytes(tile.into_body(), usize::MAX)
-                .await
-                .unwrap()
-                .as_ref(),
-            b"tile-data"
-        );
+        let exact = axum::body::to_bytes(tile.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(exact[..8], [137, 80, 78, 71, 13, 10, 26, 10]);
+
+        let overzoom = wmts(
+            State(app.clone()),
+            Query(HashMap::from([
+                ("SERVICE".into(), "WMTS".into()),
+                ("REQUEST".into(), "GetTile".into()),
+                ("LAYER".into(), id.clone()),
+                ("TILEMATRIXSET".into(), "GoogleMapsCompatible".into()),
+                ("TILEMATRIX".into(), "1".into()),
+                ("TILEROW".into(), "1".into()),
+                ("TILECOL".into(), "1".into()),
+            ])),
+            HeaderMap::new(),
+        )
+        .await;
+        assert_eq!(overzoom.status(), StatusCode::OK);
+        let overzoom = axum::body::to_bytes(overzoom.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(overzoom[..8], [137, 80, 78, 71, 13, 10, 26, 10]);
 
         let wms_capabilities = wms(
             State(app.clone()),
@@ -1692,6 +1765,12 @@ mod tests {
         assert_eq!(services["wfs"], true);
         assert_eq!(services["total_tiles"], 1);
         assert!(services["suggestion"].is_string());
+        assert!(
+            services["endpoints"]["xyz"]
+                .as_str()
+                .unwrap()
+                .contains("/xyz/{layer_id}/{z}/{x}/{y}")
+        );
         let layer = &services["layers"][0];
         assert_eq!(layer["id"], id);
         for protocol in ["xyz", "wmts", "wms", "wfs"] {

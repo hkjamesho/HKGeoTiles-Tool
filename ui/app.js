@@ -667,6 +667,7 @@ function renderServiceLayers(outputs) {
   const list = $('#service-layers');
   const global = $('#service-global');
   global.replaceChildren();
+  serviceEndpoint(global, 'XYZ', '/xyz/{layer_id}/{z}/{x}/{y}');
   serviceEndpoint(global, 'WMTS', '/geoserver/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetCapabilities');
   serviceEndpoint(global, 'WMS', '/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities');
   serviceEndpoint(global, 'WFS', '/geoserver/ows?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0');

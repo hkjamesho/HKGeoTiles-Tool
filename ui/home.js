@@ -81,6 +81,7 @@ async function loadPublicServices() {
     services.append(summary);
     const global = document.createElement('div');
     global.className = 'home-service-global';
+    addHomeEndpoint(global, 'XYZ', data.endpoints.xyz);
     addHomeEndpoint(global, 'WMS', data.endpoints.wms);
     addHomeEndpoint(global, 'WMTS', data.endpoints.wmts);
     addHomeEndpoint(global, 'WFS', data.endpoints.wfs);

@@ -1,6 +1,6 @@
 [package]
 name = "hkgeotiles-tool"
-version = "5.2.5"
+version = "5.2.6"
 edition = "2024"
 description = "HK Geotiles Tool — standalone Rust tile builder for Hong Kong LandsD / CSDI map sources"
 license = "MIT"
