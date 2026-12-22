@@ -358,7 +358,18 @@ fn persistent_session_delete(session: &str) -> Result<()> {
     Ok(())
 }
 
+fn has_bearer_session(app: &App, headers: &HeaderMap) -> bool {
+    headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        == Some(app.token.as_str())
+}
+
 fn has_session(app: &App, headers: &HeaderMap) -> bool {
+    if has_bearer_session(app, headers) {
+        return true;
+    }
     let Some(cookie) = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()) else {
         return false;
     };
@@ -392,7 +403,7 @@ fn password_matches(app: &App, password: &str) -> bool {
 }
 
 async fn auth_session(State(app): St, headers: HeaderMap) -> Response {
-    let authenticated = has_session(&app, &headers);
+    let authenticated = has_session(&app, &headers) || has_bearer_session(&app, &headers);
     (
         [(header::CACHE_CONTROL, "no-store")],
         Json(json!({"authenticated": authenticated, "token": authenticated.then_some(&app.token)})),

@@ -56,7 +56,8 @@ document.addEventListener('DOMContentLoaded', () => {
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || 'Sign-in failed');
-      const sessionResponse = await fetch('/api/auth/session', { cache: 'no-store', credentials: 'include' });
+      localStorage.setItem('hkgeotiles.app-token', result.token);
+      const sessionResponse = await fetch('/api/auth/session', { cache: 'no-store', credentials: 'include', headers: { authorization: `Bearer ${result.token}` } });
       const session = await sessionResponse.json().catch(() => ({ authenticated: false }));
       if (!session.authenticated) throw new Error('login session could not be established');
       location.assign('/tool');

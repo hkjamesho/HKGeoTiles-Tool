@@ -29,9 +29,12 @@ function applyLang() {
 
 // ---------------------------------------------------------------- API
 async function api(path, body) {
+  const authHeaders = S.token
+    ? { 'x-app-token': S.token, 'authorization': `Bearer ${S.token}` }
+    : {};
   const opt = body === undefined
-    ? { credentials: 'include', cache: 'no-store' }
-    : { method: 'POST', credentials: 'include', cache: 'no-store', headers: { 'content-type': 'application/json', 'x-app-token': S.token }, body: JSON.stringify(body) };
+    ? { credentials: 'include', cache: 'no-store', headers: authHeaders }
+    : { method: 'POST', credentials: 'include', cache: 'no-store', headers: { 'content-type': 'application/json', ...authHeaders }, body: JSON.stringify(body) };
   const r = await fetch(path, opt);
   const j = await r.json().catch(() => ({ error: r.statusText }));
   if (!r.ok || j.error) throw new Error(j.error || r.statusText);
@@ -1061,7 +1064,7 @@ async function bootWorkspace() {
   });
   $('#lang').onclick = () => { S.lang = S.lang === 'en' ? 'zh' : 'en'; localStorage.setItem('hkgeotiles.lang', S.lang); applyLang(); };
   $('#theme').onclick = () => { const d = document.documentElement; d.dataset.theme = d.dataset.theme === 'dark' ? 'light' : 'dark'; localStorage.setItem('hkgeotiles.theme', d.dataset.theme); S.map?.setPaintProperty('bg', 'background-color', d.dataset.theme === 'dark' ? '#11161c' : '#eef1f4'); };
-  $('#logout').onclick = guard(async () => { await api('/api/auth/logout', {}); location.href = '/'; });
+  $('#logout').onclick = guard(async () => { await api('/api/auth/logout', {}); localStorage.removeItem('hkgeotiles.app-token'); S.token = ''; location.href = '/'; });
   $('#basemap').onchange = () => setBasemap();
   $('#hist-filter').oninput = renderHistorical;
   $$('.draw').forEach(b => b.onclick = () => setMode(S.mode === 'bbox' ? null : 'bbox'));
@@ -1154,6 +1157,7 @@ async function bootWorkspace() {
 }
 
 async function boot() {
+  S.token = localStorage.getItem('hkgeotiles.app-token') || '';
   const session = await api('/api/auth/session');
   if (!session.authenticated) {
     applyLang();
@@ -1166,6 +1170,7 @@ async function boot() {
       try {
         const result = await api('/api/auth/login', { password: $('#admin-password').value });
         S.token = result.token;
+        localStorage.setItem('hkgeotiles.app-token', S.token);
         const session = await api('/api/auth/session');
         if (!session.authenticated) throw new Error('login session could not be established');
         location.assign('/tool');
