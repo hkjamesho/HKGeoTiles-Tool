@@ -135,6 +135,7 @@ async fn guard(State(app): St, req: Request, next: Next) -> Response {
     }
     if req.method() == Method::POST
         && path != "/api/auth/login"
+        && !has_session(&app, req.headers())
         && req
             .headers()
             .get("x-app-token")
@@ -308,6 +309,55 @@ async fn state(State(app): St) -> Json<Value> {
     }))
 }
 
+fn auth_session_path() -> PathBuf {
+    if let Ok(path) = std::env::var("RAILWAY_VOLUME_MOUNT_PATH") {
+        let dir = PathBuf::from(path);
+        if std::fs::create_dir_all(&dir).is_ok() {
+            return dir.join("hkgeotiles-auth.db");
+        }
+    }
+    if Path::new("/private").is_dir() {
+        return PathBuf::from("/private/hkgeotiles-auth.db");
+    }
+    std::env::temp_dir().join("hkgeotiles-auth.db")
+}
+
+fn persistent_session_store(session: &str, expires_at: u64) -> Result<()> {
+    let conn = rusqlite::Connection::open(auth_session_path())?;
+    conn.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);")?;
+    conn.execute(
+        "INSERT OR REPLACE INTO sessions (token, expires_at) VALUES (?1, ?2)",
+        rusqlite::params![session, expires_at as i64],
+    )?;
+    conn.execute(
+        "DELETE FROM sessions WHERE expires_at <= ?1",
+        rusqlite::params![chrono::Utc::now().timestamp()],
+    )?;
+    Ok(())
+}
+
+fn persistent_session_valid(session: &str) -> bool {
+    let Ok(conn) = rusqlite::Connection::open(auth_session_path()) else {
+        return false;
+    };
+    let _ = conn.execute_batch("CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);");
+    conn.query_row(
+        "SELECT 1 FROM sessions WHERE token=?1 AND expires_at>?2",
+        rusqlite::params![session, chrono::Utc::now().timestamp()],
+        |_| Ok(true),
+    )
+    .unwrap_or(false)
+}
+
+fn persistent_session_delete(session: &str) -> Result<()> {
+    let conn = rusqlite::Connection::open(auth_session_path())?;
+    conn.execute(
+        "DELETE FROM sessions WHERE token=?1",
+        rusqlite::params![session],
+    )?;
+    Ok(())
+}
+
 fn has_session(app: &App, headers: &HeaderMap) -> bool {
     let Some(cookie) = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()) else {
         return false;
@@ -321,7 +371,7 @@ fn has_session(app: &App, headers: &HeaderMap) -> bool {
     let now = Instant::now();
     let mut sessions = app.sessions.lock();
     sessions.retain(|_, expires| *expires > now);
-    sessions.contains_key(session)
+    sessions.contains_key(session) || persistent_session_valid(session)
 }
 
 #[derive(Deserialize)]
@@ -359,6 +409,8 @@ async fn auth_login(
         session.clone(),
         Instant::now() + Duration::from_secs(12 * 60 * 60),
     );
+    let expires_at = chrono::Utc::now().timestamp() as u64 + 12 * 60 * 60;
+    let _ = persistent_session_store(&session, expires_at);
     let secure = headers
         .get("x-forwarded-proto")
         .and_then(|v| v.to_str().ok())
@@ -382,6 +434,7 @@ async fn auth_logout(State(app): St, headers: HeaderMap) -> Response {
             (key == "hkgeotiles_session").then_some(value)
         }) {
             app.sessions.lock().remove(session);
+            let _ = persistent_session_delete(session);
         }
     }
     let mut response = Json(json!({"ok": true})).into_response();

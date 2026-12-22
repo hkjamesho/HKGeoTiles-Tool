@@ -7,8 +7,8 @@
   <key>CFBundleIdentifier</key><string>io.github.hkjamesho.hkgeotiles</string>
   <key>CFBundleExecutable</key><string>launcher.sh</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>5.2.7</string>
-  <key>CFBundleVersion</key><string>5.2.7</string>
+  <key>CFBundleShortVersionString</key><string>5.2.8</string>
+  <key>CFBundleVersion</key><string>5.2.8</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAppleEventsUsageDescription</key><string>HKGeotiles Tool opens its local map-processing interface in your browser.</string>
