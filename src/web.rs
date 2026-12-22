@@ -21,7 +21,7 @@ use rust_embed::RustEmbed;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -31,12 +31,55 @@ use std::time::{Duration, Instant};
 #[folder = "ui/"]
 struct Ui;
 
+type TileCacheKey = (String, u8, u32, u32);
+
+#[derive(Default)]
+struct TileCache {
+    entries: HashMap<TileCacheKey, Arc<Vec<u8>>>,
+    recent: VecDeque<TileCacheKey>,
+}
+
+impl TileCache {
+    const CAPACITY: usize = 4_096;
+
+    fn get(&mut self, key: &TileCacheKey) -> Option<Arc<Vec<u8>>> {
+        let value = self.entries.get(key).cloned()?;
+        if let Some(position) = self.recent.iter().position(|item| item == key) {
+            let key = self.recent.remove(position).unwrap();
+            self.recent.push_back(key);
+        }
+        Some(value)
+    }
+
+    fn invalidate(&mut self, id: &str) {
+        self.entries.retain(|key, _| key.0 != id);
+        self.recent.retain(|key| key.0 != id);
+    }
+
+    fn insert(&mut self, key: TileCacheKey, value: Arc<Vec<u8>>) {
+        if self.entries.contains_key(&key) {
+            self.entries.insert(key.clone(), value);
+            return;
+        }
+        while self.entries.len() >= Self::CAPACITY {
+            if let Some(oldest) = self.recent.pop_front() {
+                self.entries.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+        self.entries.insert(key.clone(), value);
+        self.recent.push_back(key);
+    }
+}
+
 pub struct App {
     jobs: Jobs,
     token: String,
     lan: bool,
     port: u16,
     tiles: Mutex<HashMap<String, Arc<Reader>>>,
+    tile_cache: Mutex<TileCache>,
     admin_hash: Option<[u8; 32]>,
     sessions: Mutex<HashMap<String, Instant>>,
 }
@@ -475,6 +518,7 @@ fn register(app: &App, p: &Path) -> Result<Value> {
     {
         let mut t = app.tiles.lock();
         t.insert(id.clone(), r.clone());
+        app.tile_cache.lock().invalidate(&id);
     }
     let m = std::fs::metadata(p)?;
     let modified = m.modified().ok();
@@ -871,9 +915,22 @@ async fn manage_delete(State(app): St, Json(b): Json<PathBody>) -> ApiResult {
         ))
     })
     .await?;
+    let removed_ids = app
+        .tiles
+        .lock()
+        .iter()
+        .filter(|(_, reader)| {
+            reader.path() == deleted || (is_directory && reader.path().starts_with(&deleted))
+        })
+        .map(|(id, _)| id.clone())
+        .collect::<Vec<_>>();
     app.tiles.lock().retain(|_, reader| {
         reader.path() != deleted && !(is_directory && reader.path().starts_with(&deleted))
     });
+    let mut cache = app.tile_cache.lock();
+    for id in removed_ids {
+        cache.invalidate(&id);
+    }
     Ok(Json(result))
 }
 
@@ -1489,8 +1546,30 @@ async fn tile(
         return StatusCode::BAD_REQUEST.into_response();
     }
     let fmt = r.format().to_ascii_lowercase();
+    let cache_key = (id.clone(), z, x, y);
+    if let Some(cached) = app.tile_cache.lock().get(&cache_key) {
+        let mime = match fmt.as_str() {
+            "webp" => "image/webp",
+            "jpeg" | "jpg" => "image/jpeg",
+            _ => "image/png",
+        };
+        return (
+            [
+                (header::CONTENT_TYPE, mime),
+                (
+                    header::CACHE_CONTROL,
+                    "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400",
+                ),
+                (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+            ],
+            Body::from(cached.as_ref().clone()),
+        )
+            .into_response();
+    }
     match tokio::task::spawn_blocking(move || overzoom_tile(&r, z, x, y)).await {
         Ok(Ok(Some(data))) => {
+            let data = Arc::new(data);
+            app.tile_cache.lock().insert(cache_key, data.clone());
             let mime = match fmt.as_str() {
                 "webp" => "image/webp",
                 "jpeg" | "jpg" => "image/jpeg",
@@ -1499,16 +1578,22 @@ async fn tile(
             (
                 [
                     (header::CONTENT_TYPE, mime),
-                    (header::CACHE_CONTROL, "max-age=60"),
+                    (
+                        header::CACHE_CONTROL,
+                        "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400",
+                    ),
                     (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
                 ],
-                Body::from(data),
+                Body::from(data.as_ref().clone()),
             )
                 .into_response()
         }
         Ok(Ok(None)) => (
             StatusCode::NO_CONTENT,
-            [(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")],
+            [
+                (header::CACHE_CONTROL, "public, max-age=300, s-maxage=900"),
+                (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+            ],
         )
             .into_response(),
         _ => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
@@ -1545,6 +1630,7 @@ pub fn serve(host: &str, port: u16, browser: bool, public: bool) -> Result<()> {
             lan: public,
             port,
             tiles: Mutex::default(),
+            tile_cache: Mutex::default(),
             admin_hash: Some(admin_hash),
             sessions: Mutex::default(),
         });
@@ -1575,10 +1661,10 @@ pub fn serve_mbtiles(file: &Path, port: u16, lan: bool) -> Result<()> {
     rt.block_on(async move {
         let host = if lan { "0.0.0.0" } else { "127.0.0.1" };
         let listener = tokio::net::TcpListener::bind(format!("{host}:{port}")).await?;
-        let app = Arc::new(App { jobs: Jobs::default(), token: new_token(), lan, port, tiles: Mutex::default(), admin_hash: None, sessions: Mutex::default() });
+        let app = Arc::new(App { jobs: Jobs::default(), token: new_token(), lan, port, tiles: Mutex::default(), tile_cache: Mutex::default(), admin_hash: None, sessions: Mutex::default() });
         let info = register(&app, &p)?;
         eprintln!("Serving {} ({} tiles)", p.display(), app.tiles.lock().values().next().map(|r| r.count().unwrap_or(0)).unwrap_or(0));
-        eprintln!("XYZ:      http://{host}:{port}/tiles/{}/{{z}}/{{x}}/{{y}}", info["id"].as_str().unwrap());
+        eprintln!("XYZ:      http://{host}:{port}/xyz/{}/{{z}}/{{x}}/{{y}}", info["id"].as_str().unwrap());
         eprintln!("TileJSON: http://{host}:{port}/tiles/{}/tilejson.json", info["id"].as_str().unwrap());
         if lan {
             eprintln!("LAN mode: replace {host} with this computer's IP address. Read-only tile routes only.");
@@ -1629,6 +1715,7 @@ mod tests {
             lan: true,
             port: 8765,
             tiles: Mutex::default(),
+            tile_cache: Mutex::default(),
             admin_hash: None,
             sessions: Mutex::default(),
         });
@@ -1843,6 +1930,7 @@ mod tests {
             lan: true,
             port: 8765,
             tiles: Mutex::default(),
+            tile_cache: Mutex::default(),
             admin_hash: None,
             sessions: Mutex::default(),
         });
