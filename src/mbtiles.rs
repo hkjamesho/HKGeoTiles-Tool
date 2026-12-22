@@ -192,6 +192,7 @@ pub fn pack(
 /// Read-only MBTiles handle for the preview server.
 pub struct Reader {
     conn: parking_lot::Mutex<Connection>,
+    path: PathBuf,
     pub metadata: BTreeMap<String, String>,
 }
 
@@ -208,8 +209,12 @@ impl Reader {
         };
         Ok(Reader {
             conn: parking_lot::Mutex::new(conn),
+            path: path.to_path_buf(),
             metadata,
         })
+    }
+    pub fn path(&self) -> &Path {
+        &self.path
     }
     pub fn tile(&self, z: u8, x: u32, y: u32) -> Result<Option<Vec<u8>>> {
         if z > 30 || y >= (1u32 << z.min(31)) {

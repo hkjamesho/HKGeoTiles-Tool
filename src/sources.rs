@@ -31,7 +31,13 @@ fn asset(name: &str) -> Result<Vec<u8>> {
 // ----------------------------------------------------------------------------------------------
 
 fn d_work() -> String {
-    "~/Desktop/HK-Geotiles-Output".into()
+    if std::env::var_os("RAILWAY_PROJECT_ID").is_some()
+        || std::env::var_os("RAILWAY_ENVIRONMENT").is_some()
+    {
+        "/private/HK-Geotiles-Output".into()
+    } else {
+        "~/Desktop/HK-Geotiles-Output".into()
+    }
 }
 fn d_name() -> String {
     "Map".into()
@@ -232,7 +238,18 @@ impl Default for Config {
 
 impl Config {
     pub fn work_dir(&self) -> PathBuf {
-        expand(&self.work)
+        let path = expand(&self.work);
+        if std::env::var_os("RAILWAY_PROJECT_ID").is_some()
+            || std::env::var_os("RAILWAY_ENVIRONMENT").is_some()
+        {
+            if path.starts_with("/private") {
+                path
+            } else {
+                PathBuf::from("/private/HK-Geotiles-Output")
+            }
+        } else {
+            path
+        }
     }
     pub fn validate(&self) -> Result<()> {
         if !(self.zmin <= self.zmax && self.zmax <= 22) {

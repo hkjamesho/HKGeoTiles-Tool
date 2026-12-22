@@ -537,9 +537,13 @@ function outputItem(o) {
   d.className = 'item' + (S.overlay?.path === o.path ? ' active' : '');
   d.dataset.path = o.path;
   const m = o.metadata;
-  d.innerHTML = `<div class="grow"><div><b></b></div><div class="meta"></div></div>`;
+  d.innerHTML = `<div class="grow"><div><b></b></div><div class="meta"></div></div><a class="download" download></a>`;
   d.querySelector('b').textContent = o.name;
   d.querySelector('.meta').textContent = `Z${m.minzoom}–Z${m.maxzoom} · ${(m.format || 'png').toUpperCase()} · ${fmtBytes(o.size)} · ${m.hk_geotiles_resampling || ''}/${m.hk_geotiles_sharpen || ''} · ${o.path}`;
+  const download = d.querySelector('.download');
+  download.href = o.download;
+  download.textContent = t('下載', 'Download');
+  download.onclick = e => e.stopPropagation();
   d.onclick = () => { showOverlay(o); $$('#outputs .item').forEach(x => x.classList.remove('active')); d.classList.add('active'); };
   return d;
 }
@@ -845,6 +849,7 @@ async function boot() {
   $('#version').textContent = 'v' + st.version;
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(STORE) || '{}'); } catch { /* ignore */ }
+  if (st.public && !String(saved.work || '').startsWith('/private/')) saved.work = st.defaults.work;
   S.cfg = { ...st.defaults, ...saved };
   bindForm(); writeAll(); applyLang(); renderTownEditions();
 

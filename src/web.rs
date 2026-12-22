@@ -107,6 +107,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/job", get(job))
         .route("/api/outputs", post(outputs))
         .route("/api/outputs/open", post(open_output))
+        .route("/api/outputs/{id}/download", get(download_output))
         .route("/api/local/scan", post(local_scan))
         .route("/api/fs/list", post(fs_list))
         .route("/api/open", post(open_path))
@@ -152,7 +153,7 @@ async fn static_file(AxPath(path): AxPath<String>) -> Response {
 async fn state(State(app): St) -> Json<Value> {
     Json(json!({
         "app": "HKGeotiles Tool", "version": env!("CARGO_PKG_VERSION"), "token": app.token,
-        "defaults": Config::default(), "attribution": crate::ATTRIBUTION, "os": std::env::consts::OS,
+        "public": app.lan, "defaults": Config::default(), "attribution": crate::ATTRIBUTION, "os": std::env::consts::OS,
         "historical": sources::historical_catalog().unwrap_or_default(),
     }))
 }
@@ -266,7 +267,47 @@ fn register(app: &App, p: &Path) -> Result<Value> {
         "id": id, "path": p.display().to_string(), "name": p.file_name().unwrap().to_string_lossy(),
         "size": m.len(), "modified": modified.map(|t| chrono::DateTime::<chrono::Local>::from(t).to_rfc3339()),
         "metadata": r.metadata, "tiles": format!("/tiles/{id}/{{z}}/{{x}}/{{y}}?v={}-{}", m.len(), revision),
+        "download": format!("/api/outputs/{id}/download"),
     }))
+}
+
+async fn download_output(State(app): St, AxPath(id): AxPath<String>) -> ApiResult<Response> {
+    let reader = reader(&app, &id).ok_or_else(|| anyhow!("unknown output"))?;
+    let path = reader.path().to_path_buf();
+    let file = tokio::fs::File::open(&path).await?;
+    let size = file.metadata().await?.len();
+    let stream = tokio_util::io::ReaderStream::new(tokio::io::BufReader::new(file));
+    let filename = path
+        .file_name()
+        .and_then(|v| v.to_str())
+        .unwrap_or("download.mbtiles")
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>();
+    Ok((
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/vnd.sqlite3"),
+            ),
+            (
+                header::CONTENT_LENGTH,
+                HeaderValue::from_str(&size.to_string())?,
+            ),
+            (
+                header::CONTENT_DISPOSITION,
+                HeaderValue::from_str(&format!("attachment; filename=\"{filename}\""))?,
+            ),
+        ],
+        Body::from_stream(stream),
+    )
+        .into_response())
 }
 
 async fn outputs(State(app): St, Json(b): Json<WithConfig>) -> ApiResult {
