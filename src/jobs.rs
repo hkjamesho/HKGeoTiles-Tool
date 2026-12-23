@@ -3,8 +3,12 @@ use anyhow::{Result, anyhow};
 use parking_lot::Mutex;
 use serde::Serialize;
 use std::collections::VecDeque;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+/// Called only after a finished MBTiles file has been checked in `publish`.
+pub type PublishHook = Arc<dyn Fn(&Path) -> Result<()> + Send + Sync>;
 
 #[derive(Debug, thiserror::Error)]
 #[error("工作已停止")]
@@ -24,6 +28,7 @@ pub struct Ctx {
     stop: Arc<AtomicBool>,
     shared: Arc<Shared>,
     echo: bool,
+    on_ready: Option<PublishHook>,
 }
 
 impl Ctx {
@@ -32,7 +37,19 @@ impl Ctx {
             stop: Arc::new(AtomicBool::new(false)),
             shared: Arc::default(),
             echo: true,
+            on_ready: None,
         }
+    }
+    pub fn with_publish_hook(mut self, hook: PublishHook) -> Self {
+        self.on_ready = Some(hook);
+        self
+    }
+    /// Register a verified `publish` MBTiles file with the running tile service.
+    pub fn release_to_service(&self, path: &Path) -> Result<()> {
+        if let Some(hook) = &self.on_ready {
+            hook(path)?;
+        }
+        Ok(())
     }
     pub fn check(&self) -> Result<()> {
         if self.stop.load(Ordering::Relaxed) {
@@ -101,6 +118,7 @@ impl Jobs {
             stop: Arc::new(AtomicBool::new(false)),
             shared: Arc::default(),
             echo: true,
+            on_ready: None,
         };
         g.ctx = Some(ctx.clone());
         g.status = JobStatus {

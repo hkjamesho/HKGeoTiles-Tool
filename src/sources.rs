@@ -2313,14 +2313,17 @@ fn render_group(
             "hk_geotiles_sources".into(),
             serde_json::to_string(&g.entries.iter().map(|e| &e.item.sheet).collect::<Vec<_>>())?,
         ));
-        done.push(publish_tiles(
+        let mut published = vec![];
+        let (label, path) = publish_tiles(
             c,
             &dir,
             &r.xyz,
             &format_name(name, c.tile_format),
             &meta,
             ctx,
-        )?);
+        )?;
+        done.push(label);
+        published.push(path);
         let mut processes = vec![dir.clone()];
         let qbase = quality_base(c, out_base);
         for fmt in c.extra_formats() {
@@ -2333,18 +2336,20 @@ fn render_group(
                 extra_dir.display()
             ));
             render::transcode_xyz(&r.xyz, &extra_dir.join("xyz"), fmt, opts.workers, ctx)?;
-            done.push(publish_tiles(
+            let (label, path) = publish_tiles(
                 c,
                 &extra_dir,
                 &extra_dir.join("xyz"),
                 &format_name(name, fmt),
                 &meta,
                 ctx,
-            )?);
+            )?;
+            done.push(label);
+            published.push(path);
             processes.push(extra_dir);
         }
         if c.mbtiles {
-            cleanup_finished_processes(&processes, ctx)?;
+            finish_published(ctx, &published, &processes)?;
         }
     }
     Ok(done)
@@ -2370,10 +2375,15 @@ fn relocate_mbtiles(work: &Path, packed: &Path) -> Result<PathBuf> {
         .unwrap_or_else(|_| packed.to_path_buf())
         == dest.canonicalize().unwrap_or_else(|_| dest.clone())
     {
+        let expected = std::fs::metadata(&dest)?.len();
+        confirm_moved(&dest, packed, expected)?;
         return Ok(dest);
     }
     let staging = folder.join(format!(".{label}.partial"));
     let _ = std::fs::remove_file(&staging);
+    let expected = std::fs::metadata(packed)
+        .with_context(|| format!("無法讀取已完成的 MBTiles：{}", packed.display()))?
+        .len();
     if std::fs::rename(packed, &staging).is_err() {
         std::fs::copy(packed, &staging)
             .with_context(|| format!("無法複製至 publish：{}", packed.display()))?;
@@ -2394,7 +2404,71 @@ fn relocate_mbtiles(work: &Path, packed: &Path) -> Result<PathBuf> {
         let _ = std::fs::remove_file(&staging);
         return Err(error).with_context(|| format!("無法移至 publish：{}", dest.display()));
     }
+    if let Err(error) = confirm_moved(&dest, packed, expected) {
+        if !packed.exists() {
+            let _ = std::fs::rename(&dest, packed);
+        }
+        return Err(error);
+    }
     Ok(dest)
+}
+
+/// A publish file is ready only when it is a complete, readable MBTiles database.
+pub fn verify_published_mbtiles(path: &Path) -> Result<u64> {
+    let name = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("");
+    let lowered = name.to_ascii_lowercase();
+    if name.starts_with('.')
+        || lowered.contains(".partial")
+        || lowered.ends_with(".backup")
+        || lowered.ends_with(".tmp")
+        || !lowered.ends_with(".mbtiles")
+    {
+        bail!("不是已完成的 publish MBTiles：{}", path.display());
+    }
+    let parent = path
+        .parent()
+        .and_then(|parent| parent.file_name())
+        .and_then(|name| name.to_str())
+        .unwrap_or("");
+    if parent != "publish" {
+        bail!("MBTiles 不在 publish，未發布服務：{}", path.display());
+    }
+    let meta = std::fs::metadata(path)
+        .with_context(|| format!("找不到 publish MBTiles：{}", path.display()))?;
+    if !meta.is_file() || meta.len() < 16 {
+        bail!("publish MBTiles 不完整：{}", path.display());
+    }
+    let mut header = [0u8; 16];
+    std::fs::File::open(path)
+        .and_then(|mut file| std::io::Read::read_exact(&mut file, &mut header))
+        .with_context(|| format!("無法讀取 publish MBTiles：{}", path.display()))?;
+    if &header != b"SQLite format 3\0" {
+        bail!("publish MBTiles 不是完整資料庫：{}", path.display());
+    }
+    let reader = mbtiles::Reader::open(path)
+        .with_context(|| format!("無法開啟 publish MBTiles：{}", path.display()))?;
+    reader
+        .count()
+        .with_context(|| format!("無法核對 publish 圖磚數：{}", path.display()))
+}
+
+fn confirm_moved(dest: &Path, packed: &Path, expected: u64) -> Result<()> {
+    let actual = std::fs::metadata(dest)
+        .with_context(|| format!("移至 publish 後找不到檔案：{}", dest.display()))?
+        .len();
+    if actual != expected || expected < 16 {
+        bail!("移至 publish 後大小不符：{actual} != {expected}");
+    }
+    if packed.exists()
+        && packed.canonicalize().ok().as_deref() != dest.canonicalize().ok().as_deref()
+    {
+        bail!("原 MBTiles 仍在，移動未完成：{}", packed.display());
+    }
+    verify_published_mbtiles(dest)?;
+    Ok(())
 }
 
 fn delete_process_folder(dir: &Path, ctx: &Ctx) -> Result<()> {
@@ -2461,12 +2535,15 @@ fn pack_and_publish(
     name: &str,
     meta: &[(String, String)],
     ctx: &Ctx,
-) -> Result<String> {
+) -> Result<PathBuf> {
     let info = mbtiles::pack(xyz, dir, name, meta, ctx)?;
     ctx.log(&format!("{}：{} 個圖磚", info.name, info.tiles));
     let published = relocate_mbtiles(&c.work_dir(), &info.path)?;
-    ctx.log(&format!("已移至 publish：{}", published.display()));
-    Ok(published.display().to_string())
+    ctx.log(&format!(
+        "已移至 publish，尚未發布服務：{}",
+        published.display()
+    ));
+    Ok(published)
 }
 
 fn publish_tiles(
@@ -2476,12 +2553,39 @@ fn publish_tiles(
     name: &str,
     meta: &[(String, String)],
     ctx: &Ctx,
-) -> Result<String> {
+) -> Result<(String, Option<PathBuf>)> {
     if c.mbtiles {
-        pack_and_publish(c, dir, xyz, name, meta, ctx)
+        let path = pack_and_publish(c, dir, xyz, name, meta, ctx)?;
+        Ok((path.display().to_string(), Some(path)))
     } else {
-        Ok(xyz.display().to_string())
+        Ok((xyz.display().to_string(), None))
     }
+}
+
+fn finish_published(ctx: &Ctx, published: &[Option<PathBuf>], processes: &[PathBuf]) -> Result<()> {
+    cleanup_finished_processes(processes, ctx)?;
+    release_published(ctx, published)
+}
+
+/// Delete process folders only after the move is on disk, then check again before service registration.
+fn release_published(ctx: &Ctx, published: &[Option<PathBuf>]) -> Result<()> {
+    for path in published.iter().flatten() {
+        let tiles = verify_published_mbtiles(path).with_context(|| {
+            format!(
+                "處理資料夾已刪除，但 publish 核對失敗，未發布服務：{}",
+                path.display()
+            )
+        })?;
+        ctx.log(&format!(
+            "publish 核對完成：{}（{tiles} 磚）",
+            path.display()
+        ));
+        ctx.release_to_service(path).with_context(|| {
+            format!("MBTiles 已在 publish，但未能發布至服務：{}", path.display())
+        })?;
+        ctx.log(&format!("已發布至服務：{}", path.display()));
+    }
+    Ok(())
 }
 
 fn cleanup_finished_processes(dirs: &[PathBuf], ctx: &Ctx) -> Result<()> {
@@ -2609,14 +2713,14 @@ pub fn pack_existing(c: &Config, ctx: &Ctx) -> Result<String> {
                 let xyz = dir.join("xyz");
                 if xyz.join("metadata.json").is_file() {
                     let mut processes = vec![dir.clone()];
-                    done.push(pack_and_publish(
+                    let mut published = vec![Some(pack_and_publish(
                         c,
                         &dir,
                         &xyz,
                         &format_name(&g.name, c.tile_format),
                         &g.extra_meta,
                         ctx,
-                    )?);
+                    )?)];
                     for fmt in c.extra_formats() {
                         ctx.check()?;
                         let edir = format_dir(&base, fmt);
@@ -2628,17 +2732,23 @@ pub fn pack_existing(c: &Config, ctx: &Ctx) -> Result<String> {
                             render::worker_count(c.tile_workers),
                             ctx,
                         )?;
-                        done.push(pack_and_publish(
+                        published.push(Some(pack_and_publish(
                             c,
                             &extra_dir,
                             &extra_dir.join("xyz"),
                             &format_name(&g.name, fmt),
                             &g.extra_meta,
                             ctx,
-                        )?);
+                        )?));
                         processes.push(extra_dir);
                     }
-                    cleanup_finished_processes(&processes, ctx)?;
+                    finish_published(ctx, &published, &processes)?;
+                    done.extend(
+                        published
+                            .into_iter()
+                            .flatten()
+                            .map(|path| path.display().to_string()),
+                    );
                 }
             }
         }
@@ -2959,6 +3069,41 @@ mod tests {
         std::fs::create_dir_all(cache.join("xyz")).unwrap();
         assert!(delete_process_folder(&cache, &Ctx::detached()).is_err());
         assert!(cache.join("geotiff/keep.tif").is_file());
+    }
+
+    #[test]
+    fn service_publish_runs_only_after_process_folder_is_removed() {
+        let temp = tempfile::tempdir().unwrap();
+        let work = temp.path();
+        let process = work.join("SurveySheets/job/Quality/ZoomRangesV38/Render-Z1-Z2");
+        let xyz = process.join("xyz/1/0");
+        std::fs::create_dir_all(&xyz).unwrap();
+        std::fs::write(xyz.join("0.png"), b"tile").unwrap();
+        std::fs::write(process.join("xyz/metadata.json"), br#"{"format":"png"}"#).unwrap();
+        let packed = mbtiles::pack(
+            &process.join("xyz"),
+            &process,
+            "Layer",
+            &[],
+            &Ctx::detached(),
+        )
+        .unwrap();
+        let published = relocate_mbtiles(work, &packed.path).unwrap();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen_hook = seen.clone();
+        let process_check = process.clone();
+        let ctx = Ctx::detached().with_publish_hook(Arc::new(move |path| {
+            assert!(
+                !process_check.exists(),
+                "process folder must be removed before the service is published"
+            );
+            seen_hook.lock().unwrap().push(path.to_path_buf());
+            Ok(())
+        }));
+        finish_published(&ctx, &[Some(published.clone())], &[process.clone()]).unwrap();
+        assert!(!process.exists());
+        assert_eq!(seen.lock().unwrap().as_slice(), &[published]);
+        assert!(verify_published_mbtiles(&work.join("publish/incomplete.mbtiles")).is_err());
     }
 
     #[test]

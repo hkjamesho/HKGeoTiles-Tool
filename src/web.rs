@@ -21,7 +21,7 @@ use rust_embed::RustEmbed;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -651,11 +651,19 @@ async fn run(State(app): St, Json(b): Json<Value>) -> ApiResult {
     match action.as_str() {
         "run" => {
             c.validate()?;
-            app.jobs.start("run", move |ctx| sources::run(&c, ctx))?
+            let service = app.clone();
+            app.jobs.start("run", move |ctx| {
+                let ctx = ctx.clone().with_publish_hook(publish_hook(service.clone()));
+                sources::run(&c, &ctx)
+            })?
         }
-        "pack" => app
-            .jobs
-            .start("pack", move |ctx| sources::pack_existing(&c, ctx))?,
+        "pack" => {
+            let service = app.clone();
+            app.jobs.start("pack", move |ctx| {
+                let ctx = ctx.clone().with_publish_hook(publish_hook(service.clone()));
+                sources::pack_existing(&c, &ctx)
+            })?
+        }
         "quality" => app
             .jobs
             .start("quality", move |ctx| quality::run(&c, ctx))?,
@@ -735,6 +743,52 @@ fn find_files(dir: &Path, exts: &[&str], depth: usize, out: &mut Vec<PathBuf>) {
             out.push(p);
         }
     }
+}
+
+fn publish_hook(app: Arc<App>) -> crate::jobs::PublishHook {
+    Arc::new(move |path| {
+        sources::verify_published_mbtiles(path)?;
+        register(&app, path).map(|_| ())
+    })
+}
+
+fn published_files(work: &Path) -> Vec<PathBuf> {
+    let mut files = vec![];
+    find_files(&work.join("publish"), &[".mbtiles"], 0, &mut files);
+    files.retain(|path| sources::verify_published_mbtiles(path).is_ok());
+    files
+}
+
+fn sync_published_services(app: &App, work: &Path) -> usize {
+    let files = published_files(work);
+    let mut live = HashSet::new();
+    for path in &files {
+        if let Ok(output) = register(app, path) {
+            if let Some(id) = output.get("id").and_then(Value::as_str) {
+                live.insert(id.to_string());
+            }
+        }
+    }
+    let stale = app
+        .tiles
+        .lock()
+        .iter()
+        .filter_map(|(id, reader)| {
+            let in_publish = reader
+                .path()
+                .parent()
+                .and_then(|parent| parent.file_name())
+                .and_then(|name| name.to_str())
+                == Some("publish");
+            (in_publish && !live.contains(id)).then(|| id.clone())
+        })
+        .collect::<Vec<_>>();
+    let mut tiles = app.tiles.lock();
+    for id in stale {
+        tiles.remove(&id);
+        app.tile_cache.lock().invalidate(&id);
+    }
+    live.len()
 }
 
 /// Register an MBTiles file with the preview tile server and describe it.
@@ -848,24 +902,51 @@ async fn outputs(State(app): St, Json(b): Json<WithConfig>) -> ApiResult {
             bail!("工作資料夾不是資料夾：{}", work.display());
         }
         let mut files = vec![];
-        find_files(&work, &[".mbtiles"], 0, &mut files);
+        find_files(&work.join("publish"), &[".mbtiles"], 0, &mut files);
         files.sort_by_key(|p| {
             std::cmp::Reverse(std::fs::metadata(p).and_then(|m| m.modified()).ok())
         });
         let scanned = files.len();
         let mut outputs = vec![];
         let mut errors = vec![];
+        let mut live = HashSet::new();
         for p in files.iter().take(300) {
-            match register(&app, p) {
-                Ok(output) => outputs.push(output),
+            match sources::verify_published_mbtiles(p).and_then(|_| register(&app, p)) {
+                Ok(output) => {
+                    if let Some(id) = output.get("id").and_then(Value::as_str) {
+                        live.insert(id.to_string());
+                    }
+                    outputs.push(output);
+                }
                 Err(e) => {
                     errors.push(json!({"path": p.display().to_string(), "error": format!("{e:#}")}))
                 }
             }
         }
+        let stale = app
+            .tiles
+            .lock()
+            .iter()
+            .filter_map(|(id, reader)| {
+                let in_publish = reader
+                    .path()
+                    .parent()
+                    .and_then(|parent| parent.file_name())
+                    .and_then(|name| name.to_str())
+                    == Some("publish");
+                (in_publish && !live.contains(id)).then(|| id.clone())
+            })
+            .collect::<Vec<_>>();
+        {
+            let mut tiles = app.tiles.lock();
+            for id in stale {
+                tiles.remove(&id);
+                app.tile_cache.lock().invalidate(&id);
+            }
+        }
         Ok(json!({
             "outputs": outputs, "scanned": scanned, "errors": errors, "exists": true,
-            "folder": work.display().to_string(), "limited": scanned > 300
+            "folder": work.join("publish").display().to_string(), "limited": scanned > 300
         }))
     })
     .await?;
@@ -1969,6 +2050,10 @@ pub fn serve(host: &str, port: u16, browser: bool, public: bool) -> Result<()> {
         }
         if browser {
             let _ = open::that_detached(&url);
+        }
+        let published = sync_published_services(&app, &sources::Config::default().work_dir());
+        if published > 0 {
+            eprintln!("已從 publish 發布 {published} 個 MBTiles 至服務");
         }
         axum::serve(listener, router(app))
             .with_graceful_shutdown(shutdown())

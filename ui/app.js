@@ -826,6 +826,20 @@ function setViewMode(mode, fit = false) {
   if (fit && S.map3dReady) syncMapCamera(S.map, S.map3d);
 }
 
+function mbtilesBounds(md) {
+  const b = String(md?.bounds || '').split(',').map(Number);
+  return b.length === 4 && b.every(Number.isFinite) && b[0] < b[2] && b[1] < b[3] ? b : null;
+}
+
+function fitMbtilesBounds(map, md, duration = 0) {
+  const b = mbtilesBounds(md);
+  if (!map || !b) return false;
+  const parsedMax = Number(md.maxzoom);
+  const maxZoom = Number.isFinite(parsedMax) ? Math.max(0, parsedMax) : 22;
+  map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 40, maxZoom, duration });
+  return true;
+}
+
 function showOverlay(o, fit = true) {
   const m = S.map;
   if (!m) return;
@@ -846,6 +860,10 @@ function showOverlay(o, fit = true) {
     S.overlay = o;
     $('#overlay-name').textContent = o.name;
     $('#xyz-url').textContent = location.origin + o.tiles;
+    if (fit) {
+      fitMbtilesBounds(m, o.metadata);
+      fitMbtilesBounds(S.map3d, o.metadata);
+    }
     return;
   }
   // Rebuilding a DEM while its style/tiles are settling can reset the camera.
@@ -890,9 +908,8 @@ function showOverlay(o, fit = true) {
   $('#xyz-url').textContent = location.origin + o.tiles;
   if (restore) {
     m.jumpTo(restore.camera);
-  } else if (fit && validBounds) {
-    const camera = m.cameraForBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 40 });
-    if (camera) m.jumpTo({ ...camera, zoom: Math.max(camera.zoom, minzoom) });
+  } else if (fit) {
+    fitMbtilesBounds(m, md);
   }
   setViewMode(previousMode, true);
   if (restore?.rotating) setTerrainRotation(true);
