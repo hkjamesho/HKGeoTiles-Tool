@@ -683,7 +683,14 @@ function renderServiceLayers(outputs) {
   const list = $('#service-layers');
   const global = $('#service-global');
   global.replaceChildren();
-  serviceEndpoint(global, 'XYZ', '/xyz/{layer_id}/{z}/{x}/{y}');
+  serviceEndpoint(global, 'XYZ', '/xyz/{layer_id}/{z}/{x}/{y}.{png|jpg|webp}');
+  const formatNote = document.createElement('p');
+  formatNote.className = 'hint';
+  formatNote.textContent = t(
+    '請複製圖層的 XYZ 網址。結尾 .png、.jpg 或 .webp 就是圖檔格式；GIS 若無法辨識，可改用另一個結尾，伺服器會轉換。',
+    'Copy the layer XYZ URL. The .png, .jpg, or .webp ending is the image format. If a GIS client cannot read it, change the ending and the server will convert the tile.'
+  );
+  global.append(formatNote);
   serviceEndpoint(global, 'WMTS', '/geoserver/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetCapabilities');
   serviceEndpoint(global, 'WMS', '/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities');
   serviceEndpoint(global, 'WFS', '/geoserver/ows?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0');
@@ -696,7 +703,9 @@ function renderServiceLayers(outputs) {
     row.append(title);
     serviceEndpoint(row, 'XYZ', output.xyz);
     serviceEndpoint(row, 'WMTS', output.wmts);
-    serviceEndpoint(row, 'WMS', output.wms + `&LAYERS=${encodeURIComponent(output.id)}&CRS=EPSG:3857&BBOX=-20037508,-20037508,20037508,20037508&WIDTH=512&HEIGHT=512&FORMAT=image/png`);
+    const imageFormat = String(output.metadata?.format || 'png').toLowerCase();
+    const wmsFormat = imageFormat === 'jpg' || imageFormat === 'jpeg' ? 'image/jpeg' : imageFormat === 'webp' ? 'image/webp' : 'image/png';
+    serviceEndpoint(row, 'WMS', output.wms + `&LAYERS=${encodeURIComponent(output.id)}&CRS=EPSG:3857&BBOX=-20037508,-20037508,20037508,20037508&WIDTH=512&HEIGHT=512&FORMAT=${encodeURIComponent(wmsFormat)}`);
       serviceEndpoint(row, 'WFS', '/geoserver/ows?SERVICE=WFS&REQUEST=DescribeFeatureType&VERSION=2.0.0&typeNames=hkgeotiles:tile_layers');
     serviceEndpoint(row, 'GeoJSON', output.wfs);
     return row;

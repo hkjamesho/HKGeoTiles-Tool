@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 #[folder = "ui/"]
 struct Ui;
 
-type TileCacheKey = (String, u8, u32, u32);
+type TileCacheKey = (String, u8, u32, u32, u8);
 
 #[derive(Default)]
 struct TileCache {
@@ -83,6 +83,7 @@ pub struct App {
     admin_hash: Option<[u8; 32]>,
     admin_fold_hash: Option<[u8; 32]>,
     sessions: Mutex<HashMap<String, Instant>>,
+    work_dir: PathBuf,
 }
 
 type St = State<Arc<App>>;
@@ -232,6 +233,7 @@ async fn health() -> &'static str {
 }
 
 async fn public_services(State(app): St, headers: HeaderMap) -> Json<Value> {
+    refresh_services(&app).await;
     let scheme = headers
         .get("x-forwarded-proto")
         .and_then(|v| v.to_str().ok())
@@ -251,15 +253,11 @@ async fn public_services(State(app): St, headers: HeaderMap) -> Json<Value> {
     let layers = tiles
         .iter()
         .map(|(id, reader)| {
-            let format = match reader.format().to_ascii_lowercase().as_str() {
-                "jpeg" | "jpg" => "image/jpeg",
-                "webp" => "image/webp",
-                _ => "image/png",
-            };
+            let format = tile_mime(reader.format());
             json!({
                 "id": id,
                 "name": reader.metadata.get("name").map(String::as_str).unwrap_or(id),
-                "xyz": format!("{base}/xyz/{id}/{{z}}/{{x}}/{{y}}"),
+                "xyz": xyz_template(&base, id, reader.format()),
                 "wmts": format!("{base}/geoserver/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER={id}&STYLE=default&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={{TileMatrix}}&TILEROW={{TileRow}}&TILECOL={{TileCol}}&FORMAT={format}"),
                 "wms": format!("{base}/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS={id}&CRS=EPSG:3857&BBOX=-20037508,-20037508,20037508,20037508&WIDTH=512&HEIGHT=512&FORMAT={format}"),
                 "wfs": format!("{base}/geoserver/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=hkgeotiles%3Atile_layers&outputFormat=application%2Fgeo%2Bjson&CQL_FILTER=id%3D%27{id}%27")
@@ -282,7 +280,7 @@ async fn public_services(State(app): St, headers: HeaderMap) -> Json<Value> {
         "total_tiles": total_tiles,
         "suggestion": suggestion,
         "endpoints": {
-            "xyz": format!("{base}/xyz/{{layer_id}}/{{z}}/{{x}}/{{y}}"),
+            "xyz": format!("{base}/xyz/{{layer_id}}/{{z}}/{{x}}/{{y}}.{{png|jpg|webp}}"),
             "wmts": format!("{base}/geoserver/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetCapabilities"),
             "wms": format!("{base}/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities"),
             "wfs": format!("{base}/geoserver/ows?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0")
@@ -695,6 +693,7 @@ async fn job(State(app): St) -> Json<Value> {
 }
 
 async fn server_status(State(app): St) -> Json<Value> {
+    refresh_services(&app).await;
     let tiles = app.tiles.lock();
     let mbtiles = tiles.len();
     let total_tiles = tiles
@@ -759,6 +758,94 @@ fn published_files(work: &Path) -> Vec<PathBuf> {
     files
 }
 
+fn is_published_reader(reader: &Reader) -> bool {
+    reader
+        .path()
+        .parent()
+        .and_then(|parent| parent.file_name())
+        .and_then(|name| name.to_str())
+        == Some("publish")
+}
+
+fn drop_removed_published(app: &App) {
+    let stale = app
+        .tiles
+        .lock()
+        .iter()
+        .filter_map(|(id, reader)| {
+            (is_published_reader(reader) && !reader.path().is_file()).then(|| id.clone())
+        })
+        .collect::<Vec<_>>();
+    if stale.is_empty() {
+        return;
+    }
+    let mut tiles = app.tiles.lock();
+    for id in stale {
+        tiles.remove(&id);
+        app.tile_cache.lock().invalidate(&id);
+    }
+}
+
+fn refresh_published_services(app: &App) -> usize {
+    let files = published_files(&app.work_dir);
+    let registered = app
+        .tiles
+        .lock()
+        .iter()
+        .map(|(id, reader)| {
+            let meta = std::fs::metadata(reader.path()).ok();
+            (
+                id.clone(),
+                (
+                    reader.path().to_path_buf(),
+                    meta.as_ref().map(|item| item.len()),
+                    meta.and_then(|item| item.modified().ok()),
+                ),
+            )
+        })
+        .collect::<HashMap<_, _>>();
+    let mut live = HashSet::new();
+    for path in &files {
+        let id = tile_id(path);
+        live.insert(id.clone());
+        let meta = std::fs::metadata(path).ok();
+        let changed = match registered.get(&id) {
+            Some((registered_path, len, modified)) => {
+                registered_path != path
+                    || meta.as_ref().map(|item| item.len()) != *len
+                    || meta.and_then(|item| item.modified().ok()) != *modified
+            }
+            None => true,
+        };
+        if changed {
+            let _ = register(app, path);
+        }
+    }
+    let stale = app
+        .tiles
+        .lock()
+        .iter()
+        .filter_map(|(id, reader)| {
+            (is_published_reader(reader) && !live.contains(id)).then(|| id.clone())
+        })
+        .collect::<Vec<_>>();
+    let mut tiles = app.tiles.lock();
+    for id in stale {
+        tiles.remove(&id);
+        app.tile_cache.lock().invalidate(&id);
+    }
+    live.len()
+}
+
+async fn refresh_services(app: &Arc<App>) {
+    let app = app.clone();
+    let _ = blocking(move || {
+        refresh_published_services(&app);
+        Ok(())
+    })
+    .await;
+}
+
 fn sync_published_services(app: &App, work: &Path) -> usize {
     let files = published_files(work);
     let mut live = HashSet::new();
@@ -809,16 +896,12 @@ fn register(app: &App, p: &Path) -> Result<Value> {
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| format!("{}-{}", d.as_secs(), d.subsec_nanos()))
         .unwrap_or_else(|| "unknown".into());
-    let wmts_format = match r.format().to_ascii_lowercase().as_str() {
-        "jpeg" | "jpg" => "image/jpeg",
-        "webp" => "image/webp",
-        _ => "image/png",
-    };
+    let wmts_format = tile_mime(r.format());
     Ok(json!({
         "id": id, "path": p.display().to_string(), "name": p.file_name().unwrap().to_string_lossy(),
         "size": m.len(), "modified": modified.map(|t| chrono::DateTime::<chrono::Local>::from(t).to_rfc3339()),
-        "metadata": r.metadata, "tiles": format!("/tiles/{id}/{{z}}/{{x}}/{{y}}?v={}-{}", m.len(), revision),
-        "xyz": format!("/xyz/{id}/{{z}}/{{x}}/{{y}}"),
+        "metadata": r.metadata,         "tiles": format!("/tiles/{id}/{{z}}/{{x}}/{{y}}.{}?v={}-{}", tile_extension(r.format()), m.len(), revision),
+        "xyz": xyz_template("", &id, r.format()),
         "download": format!("/api/outputs/{id}/download"),
         "download_gzip": format!("/api/outputs/{id}/download-gzip"),
         "wmts": format!("/geoserver/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER={id}&STYLE=default&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={{TileMatrix}}&TILEROW={{TileRow}}&TILECOL={{TileCol}}&FORMAT={wmts_format}"),
@@ -1432,7 +1515,7 @@ async fn tilejson(State(app): St, AxPath(id): AxPath<String>, headers: HeaderMap
         .unwrap_or_default();
     Ok(Json(json!({
         "tilejson": "3.0.0", "name": m.get("name"), "attribution": m.get("attribution"),
-        "tiles": [format!("{scheme}://{host}/xyz/{id}/{{z}}/{{x}}/{{y}}")],
+        "tiles": [xyz_template(&format!("{scheme}://{host}"), &id, r.format())],
         "minzoom": m.get("minzoom").and_then(|v| v.parse::<u8>().ok()).unwrap_or(0),
         "maxzoom": m.get("maxzoom").and_then(|v| v.parse::<u8>().ok()).unwrap_or(22),
         "bounds": if bounds.len() == 4 { json!(bounds) } else { Value::Null },
@@ -1468,13 +1551,22 @@ fn wmts_capabilities(app: &App, base: &str) -> String {
                 .get("name")
                 .map(String::as_str)
                 .unwrap_or(id);
-            let format = match reader.format().to_ascii_lowercase().as_str() {
-                "jpeg" | "jpg" => "image/jpeg",
-                "webp" => "image/webp",
-                _ => "image/png",
-            };
+            let formats = advertised_mimes(reader.format());
+            let format_xml = formats
+                .iter()
+                .map(|format| format!("<Format>{format}</Format>"))
+                .collect::<String>();
+            let resources = formats
+                .iter()
+                .map(|format| {
+                    format!(
+                        "<ResourceURL format=\"{format}\" resourceType=\"tile\" template=\"{base}?SERVICE=WMTS&amp;REQUEST=GetTile&amp;VERSION=1.0.0&amp;LAYER={}&amp;STYLE=default&amp;TILEMATRIXSET=GoogleMapsCompatible&amp;TILEMATRIX={{TileMatrix}}&amp;TILEROW={{TileRow}}&amp;TILECOL={{TileCol}}&amp;FORMAT={format}\"/>",
+                        xml_escape(id)
+                    )
+                })
+                .collect::<String>();
             format!(
-                "<Layer><ows:Title>{}</ows:Title><ows:Identifier>{}</ows:Identifier><Style isDefault=\"true\"><ows:Identifier>default</ows:Identifier></Style><Format>{format}</Format><TileMatrixSetLink><TileMatrixSet>GoogleMapsCompatible</TileMatrixSet></TileMatrixSetLink><ResourceURL format=\"{format}\" resourceType=\"tile\" template=\"{base}?SERVICE=WMTS&amp;REQUEST=GetTile&amp;VERSION=1.0.0&amp;LAYER={id}&amp;STYLE=default&amp;TILEMATRIXSET=GoogleMapsCompatible&amp;TILEMATRIX={{TileMatrix}}&amp;TILEROW={{TileRow}}&amp;TILECOL={{TileCol}}&amp;FORMAT={format}\"/></Layer>",
+                "<Layer><ows:Title>{}</ows:Title><ows:Identifier>{}</ows:Identifier><Style isDefault=\"true\"><ows:Identifier>default</ows:Identifier></Style>{format_xml}<TileMatrixSetLink><TileMatrixSet>GoogleMapsCompatible</TileMatrixSet></TileMatrixSetLink>{resources}</Layer>",
                 xml_escape(name),
                 xml_escape(id)
             )
@@ -1511,6 +1603,7 @@ async fn wmts(
         .unwrap_or_else(|| format!("http://127.0.0.1:{}/wmts", app.port));
     let request = query_value(&query, "REQUEST").unwrap_or("GetCapabilities");
     if request.eq_ignore_ascii_case("GetCapabilities") {
+        refresh_services(&app).await;
         return (
             [
                 (header::CONTENT_TYPE, "application/xml; charset=utf-8"),
@@ -1520,6 +1613,7 @@ async fn wmts(
         )
             .into_response();
     }
+    drop_removed_published(&app);
     if !request.eq_ignore_ascii_case("GetTile")
         || query_value(&query, "SERVICE").is_some_and(|s| !s.eq_ignore_ascii_case("WMTS"))
         || query_value(&query, "TILEMATRIXSET")
@@ -1539,7 +1633,16 @@ async fn wmts(
         return (StatusCode::BAD_REQUEST, "invalid tile matrix coordinates").into_response();
     };
     let y = (1u32 << z.min(31)) - 1 - tms_y;
-    tile(State(app), AxPath((id.to_string(), z, x, y.to_string()))).await
+    let requested = match query_value(&query, "FORMAT") {
+        Some(value) => match parse_requested_format(value) {
+            Ok(format) => Some(format),
+            Err(()) => {
+                return (StatusCode::BAD_REQUEST, "unsupported image FORMAT").into_response();
+            }
+        },
+        None => None,
+    };
+    serve_tile(app, id.to_string(), z, x, y, requested).await
 }
 
 fn wms_capabilities(app: &App, base: &str) -> String {
@@ -1553,8 +1656,12 @@ fn wms_capabilities(app: &App, base: &str) -> String {
                 .get("name")
                 .map(String::as_str)
                 .unwrap_or(id);
+            let formats = advertised_mimes(reader.format())
+                .iter()
+                .map(|format| format!("<Format>{format}</Format>"))
+                .collect::<String>();
             format!(
-                "<Layer queryable=\"0\"><Name>{}</Name><Title>{}</Title><CRS>EPSG:3857</CRS></Layer>",
+                "<Layer queryable=\"0\"><Name>{}</Name><Title>{}</Title><CRS>EPSG:3857</CRS>{formats}</Layer>",
                 xml_escape(id),
                 xml_escape(name)
             )
@@ -1660,6 +1767,7 @@ async fn wms(
     let base = format!("{scheme}://{host}/geoserver/wms");
     let request = query_value(&query, "REQUEST").unwrap_or("GetCapabilities");
     if request.eq_ignore_ascii_case("GetCapabilities") {
+        refresh_services(&app).await;
         return (
             [
                 (header::CONTENT_TYPE, "application/xml; charset=utf-8"),
@@ -1669,6 +1777,7 @@ async fn wms(
         )
             .into_response();
     }
+    drop_removed_published(&app);
     if !request.eq_ignore_ascii_case("GetMap") {
         return (StatusCode::BAD_REQUEST, "unsupported WMS request").into_response();
     }
@@ -1798,6 +1907,7 @@ async fn wfs(
     if !request.eq_ignore_ascii_case("GetFeature") {
         return (StatusCode::BAD_REQUEST, "unsupported WFS request").into_response();
     }
+    refresh_services(&app).await;
     let type_name = query_value(&query, "TYPENAMES")
         .or_else(|| query_value(&query, "TYPENAME"))
         .unwrap_or("hkgeotiles:tile_layers");
@@ -1935,62 +2045,161 @@ fn overzoom_tile(r: &Reader, z: u8, x: u32, y: u32) -> Result<Option<Vec<u8>>> {
     Ok(Some(cursor.into_inner()))
 }
 
+fn tile_image_format(value: &str) -> ImageFormat {
+    match value.to_ascii_lowercase().as_str() {
+        "jpg" | "jpeg" | "image/jpg" | "image/jpeg" => ImageFormat::Jpeg,
+        "webp" | "image/webp" => ImageFormat::WebP,
+        _ => ImageFormat::Png,
+    }
+}
+
+fn tile_mime(format: &str) -> &'static str {
+    match tile_image_format(format) {
+        ImageFormat::Jpeg => "image/jpeg",
+        ImageFormat::WebP => "image/webp",
+        _ => "image/png",
+    }
+}
+
+fn tile_extension(format: &str) -> &'static str {
+    match tile_image_format(format) {
+        ImageFormat::Jpeg => "jpg",
+        ImageFormat::WebP => "webp",
+        _ => "png",
+    }
+}
+
+fn xyz_template(prefix: &str, id: &str, format: &str) -> String {
+    format!(
+        "{prefix}/xyz/{id}/{{z}}/{{x}}/{{y}}.{}",
+        tile_extension(format)
+    )
+}
+
+fn advertised_mimes(format: &str) -> [&'static str; 3] {
+    match tile_image_format(format) {
+        ImageFormat::Jpeg => ["image/jpeg", "image/png", "image/webp"],
+        ImageFormat::WebP => ["image/webp", "image/png", "image/jpeg"],
+        _ => ["image/png", "image/jpeg", "image/webp"],
+    }
+}
+
+fn parse_requested_format(value: &str) -> Result<ImageFormat, ()> {
+    match value
+        .trim()
+        .trim_start_matches('.')
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "png" | "image/png" => Ok(ImageFormat::Png),
+        "jpg" | "jpeg" | "image/jpg" | "image/jpeg" => Ok(ImageFormat::Jpeg),
+        "webp" | "image/webp" => Ok(ImageFormat::WebP),
+        _ => Err(()),
+    }
+}
+
+fn parse_xyz_y(value: &str) -> Result<(u32, Option<ImageFormat>), ()> {
+    let (number, extension) = value.split_once('.').unwrap_or((value, ""));
+    let y = number.parse().map_err(|_| ())?;
+    if extension.is_empty() {
+        return Ok((y, None));
+    }
+    Ok((y, Some(parse_requested_format(extension)?)))
+}
+
+fn format_tag(format: ImageFormat) -> u8 {
+    match format {
+        ImageFormat::Jpeg => 1,
+        ImageFormat::WebP => 2,
+        _ => 0,
+    }
+}
+
+fn output_mime(format: ImageFormat) -> &'static str {
+    match format {
+        ImageFormat::Jpeg => "image/jpeg",
+        ImageFormat::WebP => "image/webp",
+        _ => "image/png",
+    }
+}
+
+fn transcode_tile(bytes: &[u8], format: ImageFormat) -> Result<Vec<u8>> {
+    let image = image::load_from_memory(bytes)?;
+    let mut output = std::io::Cursor::new(Vec::new());
+    match format {
+        ImageFormat::Jpeg => {
+            DynamicImage::ImageRgb8(image.to_rgb8()).write_to(&mut output, ImageFormat::Jpeg)?
+        }
+        other => image.write_to(&mut output, other)?,
+    }
+    Ok(output.into_inner())
+}
+
+fn tile_response(mime: &'static str, body: Body) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, mime),
+            (
+                header::CACHE_CONTROL,
+                "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400",
+            ),
+            (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        body,
+    )
+        .into_response()
+}
+
 async fn tile(
     State(app): St,
     AxPath((id, z, x, y)): AxPath<(String, u8, u32, String)>,
 ) -> Response {
+    let (y, requested) = match parse_xyz_y(&y) {
+        Ok(parsed) => parsed,
+        Err(()) => return StatusCode::BAD_REQUEST.into_response(),
+    };
+    drop_removed_published(&app);
+    serve_tile(app, id, z, x, y, requested).await
+}
+
+async fn serve_tile(
+    app: Arc<App>,
+    id: String,
+    z: u8,
+    x: u32,
+    y: u32,
+    requested: Option<ImageFormat>,
+) -> Response {
     let Some(r) = reader(&app, &id) else {
         return StatusCode::NOT_FOUND.into_response();
-    };
-    let y: u32 = match y.split('.').next().and_then(|v| v.parse().ok()) {
-        Some(v) => v,
-        None => return StatusCode::BAD_REQUEST.into_response(),
     };
     if z > 30 || x >= (1u32 << z) || y >= (1u32 << z) {
         return StatusCode::BAD_REQUEST.into_response();
     }
-    let fmt = r.format().to_ascii_lowercase();
-    let cache_key = (id.clone(), z, x, y);
+    let stored = tile_image_format(r.format());
+    let output = requested.unwrap_or(stored);
+    let mime = output_mime(output);
+    let cache_key = (id, z, x, y, format_tag(output));
     if let Some(cached) = app.tile_cache.lock().get(&cache_key) {
-        let mime = match fmt.as_str() {
-            "webp" => "image/webp",
-            "jpeg" | "jpg" => "image/jpeg",
-            _ => "image/png",
-        };
-        return (
-            [
-                (header::CONTENT_TYPE, mime),
-                (
-                    header::CACHE_CONTROL,
-                    "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400",
-                ),
-                (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
-            ],
-            Body::from(cached.as_ref().clone()),
-        )
-            .into_response();
+        return tile_response(mime, Body::from(cached.as_ref().clone()));
     }
-    match tokio::task::spawn_blocking(move || overzoom_tile(&r, z, x, y)).await {
+    match tokio::task::spawn_blocking(move || {
+        let Some(data) = overzoom_tile(&r, z, x, y)? else {
+            return Ok(None);
+        };
+        if format_tag(output) == format_tag(stored) {
+            Ok(Some(data))
+        } else {
+            transcode_tile(&data, output).map(Some)
+        }
+    })
+    .await
+    {
         Ok(Ok(Some(data))) => {
             let data = Arc::new(data);
             app.tile_cache.lock().insert(cache_key, data.clone());
-            let mime = match fmt.as_str() {
-                "webp" => "image/webp",
-                "jpeg" | "jpg" => "image/jpeg",
-                _ => "image/png",
-            };
-            (
-                [
-                    (header::CONTENT_TYPE, mime),
-                    (
-                        header::CACHE_CONTROL,
-                        "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400",
-                    ),
-                    (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
-                ],
-                Body::from(data.as_ref().clone()),
-            )
-                .into_response()
+            tile_response(mime, Body::from(data.as_ref().clone()))
         }
         Ok(Ok(None)) => (
             StatusCode::NO_CONTENT,
@@ -2039,6 +2248,7 @@ pub fn serve(host: &str, port: u16, browser: bool, public: bool) -> Result<()> {
             admin_hash: Some(admin_hash),
             admin_fold_hash: Some(admin_fold_hash),
             sessions: Mutex::default(),
+            work_dir: sources::Config::default().work_dir(),
         });
         let url = format!("http://127.0.0.1:{port}/");
         eprintln!(
@@ -2071,10 +2281,10 @@ pub fn serve_mbtiles(file: &Path, port: u16, lan: bool) -> Result<()> {
     rt.block_on(async move {
         let host = if lan { "0.0.0.0" } else { "127.0.0.1" };
         let listener = tokio::net::TcpListener::bind(format!("{host}:{port}")).await?;
-        let app = Arc::new(App { jobs: Jobs::default(), token: new_token(), lan, port, tiles: Mutex::default(), tile_cache: Mutex::default(), admin_hash: None, admin_fold_hash: None, sessions: Mutex::default() });
+        let app = Arc::new(App { jobs: Jobs::default(), token: new_token(), lan, port, tiles: Mutex::default(), tile_cache: Mutex::default(), admin_hash: None, admin_fold_hash: None, sessions: Mutex::default(), work_dir: PathBuf::from("/tmp/hkgeotiles-single-file") });
         let info = register(&app, &p)?;
         eprintln!("Serving {} ({} tiles)", p.display(), app.tiles.lock().values().next().map(|r| r.count().unwrap_or(0)).unwrap_or(0));
-        eprintln!("XYZ:      http://{host}:{port}/xyz/{}/{{z}}/{{x}}/{{y}}", info["id"].as_str().unwrap());
+        eprintln!("XYZ:      http://{host}:{port}{}", info["xyz"].as_str().unwrap_or(""));
         eprintln!("TileJSON: http://{host}:{port}/tiles/{}/tilejson.json", info["id"].as_str().unwrap());
         if lan {
             eprintln!("LAN mode: replace {host} with this computer's IP address. Read-only tile routes only.");
@@ -2129,9 +2339,89 @@ mod tests {
             admin_hash: None,
             admin_fold_hash: None,
             sessions: Mutex::default(),
+            work_dir: PathBuf::from("/tmp/hkgeotiles-unused-work"),
         });
         let output = register(&app, path).unwrap();
         (app, output["id"].as_str().unwrap().to_string())
+    }
+
+    #[tokio::test]
+    async fn services_drop_published_mbtiles_after_the_file_is_removed() {
+        let temp = tempfile::tempdir().unwrap();
+        let publish = temp.path().join("publish");
+        std::fs::create_dir(&publish).unwrap();
+        let path = publish.join("layer.mbtiles");
+        let (app, id) = test_app(&path);
+        let app = Arc::new(App {
+            jobs: Jobs::default(),
+            token: app.token.clone(),
+            lan: true,
+            port: 8765,
+            tiles: Mutex::default(),
+            tile_cache: Mutex::default(),
+            admin_hash: None,
+            admin_fold_hash: None,
+            sessions: Mutex::default(),
+            work_dir: temp.path().to_path_buf(),
+        });
+        register(&app, &path).unwrap();
+
+        let listed = wmts(
+            State(app.clone()),
+            Query(HashMap::from([
+                ("SERVICE".into(), "WMTS".into()),
+                ("REQUEST".into(), "GetCapabilities".into()),
+            ])),
+            HeaderMap::new(),
+        )
+        .await;
+        let listed = axum::body::to_bytes(listed.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let listed = String::from_utf8_lossy(&listed);
+        assert!(listed.contains(&id));
+        assert!(listed.contains("<Format>image/png</Format>"));
+
+        std::fs::remove_file(&path).unwrap();
+        let removed = wmts(
+            State(app.clone()),
+            Query(HashMap::from([
+                ("SERVICE".into(), "WMTS".into()),
+                ("REQUEST".into(), "GetCapabilities".into()),
+            ])),
+            HeaderMap::new(),
+        )
+        .await;
+        let removed = axum::body::to_bytes(removed.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(!String::from_utf8_lossy(&removed).contains(&id));
+
+        let tile_response = tile(
+            State(app.clone()),
+            AxPath((id.clone(), 0, 0, "0.png".into())),
+        )
+        .await;
+        assert_eq!(tile_response.status(), StatusCode::NOT_FOUND);
+        let wms = wms(
+            State(app),
+            Query(HashMap::from([
+                ("SERVICE".into(), "WMS".into()),
+                ("REQUEST".into(), "GetMap".into()),
+                ("LAYERS".into(), id),
+                ("CRS".into(), "EPSG:3857".into()),
+                (
+                    "BBOX".into(),
+                    "-20037508,-20037508,20037508,20037508".into(),
+                ),
+                ("WIDTH".into(), "16".into()),
+                ("HEIGHT".into(), "16".into()),
+                ("FORMAT".into(), "image/png".into()),
+            ])),
+            HeaderMap::new(),
+        )
+        .await;
+        assert_eq!(wms.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
@@ -2207,7 +2497,9 @@ mod tests {
             .unwrap();
         let wms_capabilities = String::from_utf8_lossy(&wms_capabilities);
         assert!(wms_capabilities.contains("WMS_Capabilities"));
-        assert!(wms_capabilities.contains(&id));
+        assert!(wms_capabilities.contains(&format!(
+            "<Name>{id}</Name><Title>Test layer</Title><CRS>EPSG:3857</CRS><Format>image/png</Format><Format>image/jpeg</Format>"
+        )));
 
         let features = wfs(
             State(app.clone()),
@@ -2271,10 +2563,37 @@ mod tests {
         );
         let layer = &services["layers"][0];
         assert_eq!(layer["id"], id);
+        assert!(layer["xyz"].as_str().unwrap().ends_with(".png"));
+        assert!(layer["wms"].as_str().unwrap().contains("FORMAT=image/png"));
+        assert!(layer["wmts"].as_str().unwrap().contains("FORMAT=image/png"));
         for protocol in ["xyz", "wmts", "wms", "wfs"] {
             let endpoint = layer[protocol].as_str().unwrap();
             assert!(endpoint.starts_with("https://maps.example/"));
         }
+    }
+
+    #[tokio::test]
+    async fn xyz_extension_transcodes_png_tile_to_jpeg() {
+        let temp = tempfile::tempdir().unwrap();
+        let (app, id) = test_app(&temp.path().join("format.mbtiles"));
+        let response = tile(
+            State(app.clone()),
+            AxPath((id.clone(), 0, 0, "0.jpg".into())),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "image/jpeg");
+        assert_eq!(
+            response.headers()[header::X_CONTENT_TYPE_OPTIONS],
+            "nosniff"
+        );
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(bytes.starts_with(&[0xFF, 0xD8, 0xFF]));
+
+        let native = tile(State(app), AxPath((id, 0, 0, "0.png".into()))).await;
+        assert_eq!(native.headers()[header::CONTENT_TYPE], "image/png");
     }
 
     #[tokio::test]
@@ -2345,6 +2664,7 @@ mod tests {
             admin_hash: None,
             admin_fold_hash: None,
             sessions: Mutex::default(),
+            work_dir: PathBuf::from("/tmp/hkgeotiles-unused-work"),
         });
         let output = register(&app, &path).unwrap();
         let id = output["id"].as_str().unwrap().to_string();
@@ -2473,6 +2793,7 @@ mod tests {
             admin_hash: Some(password_digest(configured)),
             admin_fold_hash: Some(password_fold_digest(configured)),
             sessions: Mutex::default(),
+            work_dir: PathBuf::from("/tmp/hkgeotiles-unused-work"),
         };
         assert!(password_matches(&app, configured));
         assert!(password_matches(&app, "  secret@5354  "));
