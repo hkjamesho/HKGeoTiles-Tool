@@ -528,9 +528,11 @@ function revealMap() {
 // ---------------------------------------------------------------- outputs / overlay
 let outputsTimer = null;
 let outputsScanning = false;
+const manageSelection = new Set();
 async function loadManagedFiles(path = $('#manage-dir').value || S.cfg.work) {
   const result = await api('/api/manage/list', { path });
   $('#manage-dir').value = result.path;
+  manageSelection.clear();
   const items = $('#manage-items');
   if (!result.items.length) {
     items.innerHTML = `<div class="manage-empty">${t('沒有 MBTiles、GeoTIFF 或子資料夾', 'No MBTiles, GeoTIFFs, or subfolders')}</div>`;
@@ -544,11 +546,39 @@ async function loadManagedFiles(path = $('#manage-dir').value || S.cfg.work) {
   } else {
     trash.replaceChildren(...result.trash.map(item => manageRow(item, true)));
   }
+  updateManageSelection();
+}
+
+function updateManageSelection() {
+  const boxes = $$('#manage-items .manage-select');
+  const checked = boxes.filter(box => box.checked).length;
+  const selectAll = $('#manage-select-all');
+  selectAll.disabled = !boxes.length;
+  selectAll.checked = !!boxes.length && checked === boxes.length;
+  selectAll.indeterminate = checked > 0 && checked < boxes.length;
+  $('#manage-delete-selected').disabled = checked === 0;
+  $('#manage-selected-count').textContent = checked ? t(`已選 ${checked} 項`, `${checked} selected`) : '';
 }
 
 function manageRow(item, trashed) {
   const row = document.createElement('div');
   row.className = 'manage-row';
+  if (!trashed) {
+    const select = document.createElement('input');
+    select.type = 'checkbox';
+    select.className = 'manage-select';
+    select.setAttribute('aria-label', t(`選取 ${item.name}`, `Select ${item.name}`));
+    select.onchange = () => {
+      if (select.checked) manageSelection.add(item.path);
+      else manageSelection.delete(item.path);
+      row.classList.toggle('selected', select.checked);
+      updateManageSelection();
+    };
+    row.append(select);
+  } else {
+    row.append(document.createElement('span'));
+  }
+  row.dataset.path = item.path;
   const label = document.createElement('span');
   label.className = 'manage-name';
   label.textContent = `${item.directory ? '▰ ' : '▧ '}${item.name}`;
@@ -667,6 +697,7 @@ async function loadOutputs() {
 }
 
 function serviceEndpoint(parent, label, path) {
+  if (!path) return;
   const row = document.createElement('div');
   row.className = 'service-endpoint';
   const kind = document.createElement('b');
@@ -743,7 +774,7 @@ async function loadServerStatus() {
   const state = document.createElement('b');
   state.textContent = status.status === 'online' ? t('在線', 'Online') : t('離線', 'Offline');
   const detail = document.createElement('span');
-  detail.textContent = `v${status.version} · ${status.mbtiles} MBTiles · WFS ${status.wfs ? 'ON' : 'OFF'} · ${Number(status.total_tiles || 0).toLocaleString()} ${t('圖磚', 'tiles')}`;
+  detail.textContent = `v${status.version} · ${status.mbtiles} MBTiles · ${Number(status.total_tiles || 0).toLocaleString()} ${t('圖磚', 'tiles')}`;
   const suggestion = document.createElement('span');
   suggestion.textContent = status.suggestion || '';
   box.replaceChildren(state, detail, suggestion);
@@ -763,8 +794,6 @@ function renderServiceLayers(outputs) {
   global.append(formatNote);
   serviceEndpoint(global, 'WMTS', '/geoserver/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetCapabilities');
   serviceEndpoint(global, 'WMS', '/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities');
-  serviceEndpoint(global, 'WFS', '/geoserver/ows?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0');
-  serviceEndpoint(global, 'GeoJSON', '/geoserver/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=hkgeotiles:tile_layers&outputFormat=application/geo%2Bjson');
   list.replaceChildren(...outputs.map(output => {
     const row = document.createElement('div');
     row.className = 'service-layer';
@@ -774,10 +803,9 @@ function renderServiceLayers(outputs) {
     serviceEndpoint(row, 'XYZ', output.xyz);
     serviceEndpoint(row, 'WMTS', output.wmts);
     const imageFormat = String(output.metadata?.format || 'png').toLowerCase();
-    const wmsFormat = imageFormat === 'jpg' || imageFormat === 'jpeg' ? 'image/jpeg' : imageFormat === 'webp' ? 'image/webp' : 'image/png';
-    serviceEndpoint(row, 'WMS', output.wms + `&LAYERS=${encodeURIComponent(output.id)}&CRS=EPSG:3857&BBOX=-20037508,-20037508,20037508,20037508&WIDTH=512&HEIGHT=512&FORMAT=${encodeURIComponent(wmsFormat)}`);
-      serviceEndpoint(row, 'WFS', '/geoserver/ows?SERVICE=WFS&REQUEST=DescribeFeatureType&VERSION=2.0.0&typeNames=hkgeotiles:tile_layers');
-    serviceEndpoint(row, 'GeoJSON', output.wfs);
+    const wmsFormat = imageFormat === 'jpg' || imageFormat === 'jpeg' ? 'image/jpeg' : 'image/png';
+    const wms = output.wms ? output.wms + `&LAYERS=${encodeURIComponent(output.id)}&CRS=EPSG:3857&BBOX=-20037508,-20037508,20037508,20037508&WIDTH=512&HEIGHT=512&FORMAT=${encodeURIComponent(wmsFormat)}` : null;
+    serviceEndpoint(row, 'WMS', wms);
     return row;
   }));
   if (!outputs.length) {
@@ -819,11 +847,7 @@ function outputItem(o) {
   d.innerHTML = `<div class="grow"><div><b></b></div><div class="meta"></div></div><span class="download-actions"><a class="download geojson" target="_blank" rel="noopener"></a><a class="download raw" download></a><a class="download gzip" download></a></span>`;
   d.querySelector('b').textContent = o.name;
   d.querySelector('.meta').textContent = `Z${m.minzoom}–Z${m.maxzoom} · ${(m.format || 'png').toUpperCase()} · ${fmtBytes(o.size)} · ${m.hk_geotiles_resampling || ''}/${m.hk_geotiles_sharpen || ''} · ${o.path}`;
-  const geojson = d.querySelector('.download.geojson');
-  geojson.href = o.wfs;
-  geojson.textContent = 'GeoJSON';
-  geojson.title = t('開啟此 MBTiles 圖層的 WFS GeoJSON', 'Open this MBTiles layer as WFS GeoJSON');
-  geojson.onclick = e => e.stopPropagation();
+  d.querySelector('.download.geojson').remove();
   const raw = d.querySelector('.download.raw');
   raw.href = o.download;
   raw.textContent = t('原始', 'Raw');
@@ -1222,6 +1246,27 @@ async function bootWorkspace() {
   $('#manage-dir').value = S.cfg.work;
   $('#manage-dir').addEventListener('change', guard(() => loadManagedFiles()));
   $('#manage-refresh').onclick = guard(() => loadManagedFiles());
+  $('#manage-select-all').onchange = event => {
+    manageSelection.clear();
+    $$('#manage-items .manage-select').forEach(box => {
+      box.checked = event.target.checked;
+      if (box.checked) {
+        const row = box.closest('.manage-row');
+        manageSelection.add(row.dataset.path);
+      }
+      box.closest('.manage-row').classList.toggle('selected', box.checked);
+    });
+    updateManageSelection();
+  };
+  $('#manage-delete-selected').onclick = guard(async () => {
+    const paths = [...manageSelection];
+    if (!paths.length) return;
+    if (!confirm(t(`將所選 ${paths.length} 個檔案／資料夾移至可還原垃圾箱？`, `Move ${paths.length} selected file(s)/folder(s) to recoverable trash?`))) return;
+    const result = await api('/api/manage/delete-batch', { paths });
+    await loadManagedFiles();
+    await loadOutputs();
+    toast(t(`已移至垃圾箱 ${result.deleted} 項`, `Moved ${result.deleted} item(s) to trash`));
+  });
   $('#manage-empty-trash').onclick = guard(async () => {
     if (!confirm(t('永久清空此資料夾的垃圾箱？此操作無法還原。', 'Permanently empty this folder’s trash? This cannot be undone.'))) return;
     const result = await api('/api/manage/empty-trash', { path: $('#manage-dir').value });

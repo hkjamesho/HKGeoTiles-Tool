@@ -25,7 +25,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
 
@@ -186,6 +186,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/fs/list", post(fs_list))
         .route("/api/manage/list", post(manage_list))
         .route("/api/manage/delete", post(manage_delete))
+        .route("/api/manage/delete-batch", post(manage_delete_batch))
         .route("/api/manage/restore", post(manage_restore))
         .route("/api/manage/purge", post(manage_purge))
         .route("/api/manage/empty-trash", post(manage_empty_trash))
@@ -260,19 +261,24 @@ async fn public_services(State(app): St, headers: HeaderMap) -> Json<Value> {
     let layers = tiles
         .iter()
         .map(|(id, reader)| {
-            let wms_format = tile_mime(reader.format());
+            let wms = supports_wms(reader.format()).then(|| {
+                format!(
+                    "{base}/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS={id}&CRS=EPSG:3857&BBOX=-20037508,-20037508,20037508,20037508&WIDTH=512&HEIGHT=512&FORMAT={}",
+                    tile_mime(reader.format())
+                )
+            });
             json!({
                 "id": id,
                 "name": reader.metadata.get("name").map(String::as_str).unwrap_or(id),
                 "xyz": xyz_template(&base, id, reader.format()),
                 "wmts": format!("{base}/geoserver/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER={id}&STYLE=default&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={{TileMatrix}}&TILEROW={{TileRow}}&TILECOL={{TileCol}}&FORMAT=image/png"),
-                "wms": format!("{base}/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS={id}&CRS=EPSG:3857&BBOX=-20037508,-20037508,20037508,20037508&WIDTH=512&HEIGHT=512&FORMAT={wms_format}"),
-                "wfs": format!("{base}/geoserver/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=hkgeotiles%3Atile_layers&outputFormat=application%2Fgeo%2Bjson&CQL_FILTER=id%3D%27{id}%27")
+                "wms": wms,
+                "wfs": null
             })
         })
         .collect::<Vec<_>>();
     let suggestion = if mbtiles_count == 0 {
-        "Add an MBTiles file to publish XYZ, WMTS, WMS and WFS GeoJSON services."
+        "Add an MBTiles file to publish XYZ and WMTS services."
     } else if total_tiles == 0 {
         "Registered MBTiles are empty. Rebuild or verify the tile database."
     } else {
@@ -283,14 +289,14 @@ async fn public_services(State(app): St, headers: HeaderMap) -> Json<Value> {
         "version": env!("CARGO_PKG_VERSION"),
         "registered_layers": mbtiles_count,
         "mbtiles": mbtiles_count,
-        "wfs": mbtiles_count > 0,
+        "wfs": false,
         "total_tiles": total_tiles,
         "suggestion": suggestion,
         "endpoints": {
             "xyz": format!("{base}/xyz/{{layer_id}}/{{z}}/{{x}}/{{y}}.{{png|jpg|webp}}"),
             "wmts": format!("{base}/geoserver/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetCapabilities"),
             "wms": format!("{base}/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities"),
-            "wfs": format!("{base}/geoserver/ows?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0")
+            "wfs": null
         },
         "layers": layers
     }))
@@ -589,6 +595,60 @@ struct LoginBody {
     password: String,
 }
 
+#[derive(Default)]
+struct LoginFailures {
+    count: u8,
+    blocked_until: Option<Instant>,
+}
+
+fn login_failures() -> &'static Mutex<HashMap<String, LoginFailures>> {
+    static FAILURES: OnceLock<Mutex<HashMap<String, LoginFailures>>> = OnceLock::new();
+    FAILURES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn login_client(headers: &HeaderMap) -> String {
+    headers
+        .get("x-forwarded-for")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(',').next())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("local")
+        .to_string()
+}
+
+fn login_blocked(client: &str) -> Option<u64> {
+    let now = Instant::now();
+    let mut failures = login_failures().lock();
+    let entry = failures.entry(client.to_string()).or_default();
+    if let Some(until) = entry.blocked_until {
+        if until > now {
+            return Some((until - now).as_secs().max(1));
+        }
+        *entry = LoginFailures::default();
+    }
+    None
+}
+
+fn record_login_failure(client: &str) {
+    let mut failures = login_failures().lock();
+    let entry = failures.entry(client.to_string()).or_default();
+    entry.count = entry.count.saturating_add(1);
+    if entry.count >= 5 {
+        entry.blocked_until = Some(Instant::now() + Duration::from_secs(15 * 60));
+    }
+    if failures.len() > 4096 {
+        failures.clear();
+        failures.insert(
+            client.to_string(),
+            LoginFailures {
+                count: 1,
+                blocked_until: None,
+            },
+        );
+    }
+}
+
 fn normalize_password(password: &str) -> String {
     let mut normalized = String::with_capacity(password.len());
     for c in password.trim().chars() {
@@ -644,14 +704,25 @@ async fn auth_session(State(app): St, headers: HeaderMap) -> Response {
         .into_response()
 }
 
-async fn auth_login(
-    State(app): St,
-    headers: HeaderMap,
-    Json(body): Json<LoginBody>,
-) -> ApiResult<Response> {
-    if !password_matches(&app, &body.password) {
-        return Err(anyhow!("invalid admin password").into());
+async fn auth_login(State(app): St, headers: HeaderMap, Json(body): Json<LoginBody>) -> Response {
+    let client = login_client(&headers);
+    if let Some(retry_after) = login_blocked(&client) {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            [(header::RETRY_AFTER, retry_after.to_string())],
+            Json(json!({"error": "too many login attempts"})),
+        )
+            .into_response();
     }
+    if !password_matches(&app, &body.password) {
+        record_login_failure(&client);
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "invalid admin password"})),
+        )
+            .into_response();
+    }
+    login_failures().lock().remove(&client);
     let session = issue_session(&app);
     app.sessions.lock().insert(
         session.clone(),
@@ -671,11 +742,15 @@ async fn auth_login(
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response.headers_mut().insert(
-        header::SET_COOKIE,
-        HeaderValue::from_str(&cookie).map_err(|e| anyhow!(e))?,
-    );
-    Ok(response)
+    let Ok(cookie) = HeaderValue::from_str(&cookie) else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": "could not create session cookie"})),
+        )
+            .into_response();
+    };
+    response.headers_mut().insert(header::SET_COOKIE, cookie);
+    response
 }
 
 async fn auth_logout(State(app): St, headers: HeaderMap) -> Response {
@@ -776,14 +851,14 @@ async fn server_status(State(app): St) -> Json<Value> {
     } else if total_tiles == 0 {
         "已註冊檔案但沒有圖磚；請核對 MBTiles 或重新打包。"
     } else {
-        "服務正常；可繼續預覽、下載或透過 WFS GeoJSON 查詢圖層。"
+        "服務正常；可繼續預覽或下載圖層。"
     };
     Json(json!({
         "status": "online",
         "version": env!("CARGO_PKG_VERSION"),
         "registered_layers": mbtiles,
         "mbtiles": mbtiles,
-        "wfs": mbtiles > 0,
+        "wfs": false,
         "total_tiles": total_tiles,
         "suggestion": suggestion,
         "job": serde_json::to_value(app.jobs.status()).unwrap_or_default(),
@@ -976,8 +1051,8 @@ fn register(app: &App, p: &Path) -> Result<Value> {
         "download": format!("/api/outputs/{id}/download"),
         "download_gzip": format!("/api/outputs/{id}/download-gzip"),
         "wmts": format!("/geoserver/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER={id}&STYLE=default&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={{TileMatrix}}&TILEROW={{TileRow}}&TILECOL={{TileCol}}&FORMAT={wmts_format}"),
-        "wms": "/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap",
-        "wfs": format!("/geoserver/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=hkgeotiles:tile_layers&outputFormat=application/geo%2Bjson&CQL_FILTER=id%3D%27{id}%27"),
+        "wms": supports_wms(r.format()).then_some("/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap"),
+        "wfs": null,
     }))
 }
 
@@ -1472,6 +1547,65 @@ async fn manage_delete(State(app): St, Json(b): Json<PathBody>) -> ApiResult {
         cache.invalidate(&id);
     }
     Ok(Json(result))
+}
+
+#[derive(Deserialize)]
+struct PathsBody {
+    paths: Vec<String>,
+}
+
+async fn manage_delete_batch(State(app): St, Json(body): Json<PathsBody>) -> ApiResult {
+    if body.paths.is_empty() {
+        return Err(anyhow!("請選取至少一個項目").into());
+    }
+    if body.paths.len() > 1000 {
+        return Err(anyhow!("一次最多刪除 1,000 個項目").into());
+    }
+    let paths = body
+        .paths
+        .iter()
+        .map(|path| sources::expand(path).canonicalize())
+        .collect::<std::io::Result<Vec<_>>>()?
+        .into_iter()
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    for (index, path) in paths.iter().enumerate() {
+        if paths[..index]
+            .iter()
+            .any(|other| path.starts_with(other) || other.starts_with(path))
+        {
+            return Err(anyhow!("選取項目互相包含：{}", path.display()).into());
+        }
+    }
+    let removed_ids = app
+        .tiles
+        .lock()
+        .iter()
+        .filter(|(_, reader)| {
+            let registered = reader
+                .path()
+                .canonicalize()
+                .unwrap_or_else(|_| reader.path().to_path_buf());
+            paths
+                .iter()
+                .any(|path| registered == *path || registered.starts_with(path))
+        })
+        .map(|(id, _)| id.clone())
+        .collect::<Vec<_>>();
+    let paths = blocking(move || {
+        for path in &paths {
+            move_to_trash(path)?;
+        }
+        Ok(paths)
+    })
+    .await?;
+    app.tiles.lock().retain(|id, _| !removed_ids.contains(id));
+    let mut cache = app.tile_cache.lock();
+    for id in removed_ids {
+        cache.invalidate(&id);
+    }
+    Ok(Json(json!({"ok": true, "deleted": paths.len()})))
 }
 
 async fn manage_restore(State(app): St, Json(b): Json<PathBody>) -> ApiResult {
@@ -1972,6 +2106,7 @@ fn wms_capabilities(app: &App, base: &str) -> String {
         .tiles
         .lock()
         .iter()
+        .filter(|(_, reader)| supports_wms(reader.format()))
         .map(|(id, reader)| {
             let name = reader
                 .metadata
@@ -2121,6 +2256,13 @@ async fn wms(
     let Some(reader) = reader(&app, id) else {
         return (StatusCode::NOT_FOUND, "unknown WMS layer").into_response();
     };
+    if !supports_wms(reader.format()) {
+        return (
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "WMS is not advertised for WebP MBTiles; use XYZ or WMTS",
+        )
+            .into_response();
+    }
     let Some(bbox) = query_value(&query, "BBOX").and_then(|value| {
         let values = value
             .split(',')
@@ -2381,6 +2523,10 @@ fn tile_mime(format: &str) -> &'static str {
         ImageFormat::WebP => "image/webp",
         _ => "image/png",
     }
+}
+
+fn supports_wms(format: &str) -> bool {
+    !matches!(tile_image_format(format), ImageFormat::WebP)
 }
 
 fn tile_extension(format: &str) -> &'static str {
@@ -3008,7 +3154,8 @@ mod tests {
         assert_eq!(services["status"], "online");
         assert_eq!(services["registered_layers"], 1);
         assert_eq!(services["mbtiles"], 1);
-        assert_eq!(services["wfs"], true);
+        assert_eq!(services["wfs"], false);
+        assert!(services["endpoints"]["wfs"].is_null());
         assert_eq!(services["total_tiles"], 1);
         assert!(services["suggestion"].is_string());
         assert!(
@@ -3022,10 +3169,58 @@ mod tests {
         assert!(layer["xyz"].as_str().unwrap().ends_with(".png"));
         assert!(layer["wms"].as_str().unwrap().contains("FORMAT=image/png"));
         assert!(layer["wmts"].as_str().unwrap().contains("FORMAT=image/png"));
-        for protocol in ["xyz", "wmts", "wms", "wfs"] {
+        for protocol in ["xyz", "wmts", "wms"] {
             let endpoint = layer[protocol].as_str().unwrap();
             assert!(endpoint.starts_with("https://maps.example/"));
         }
+        assert!(layer["wfs"].is_null());
+    }
+
+    #[tokio::test]
+    async fn webp_mbtiles_are_not_advertised_or_served_as_wms() {
+        let temp = tempfile::tempdir().unwrap();
+        let (app, id) =
+            test_app_with_format(&temp.path().join("webp-service.mbtiles"), ImageFormat::WebP);
+
+        let path = app.tiles.lock()[&id].path().to_path_buf();
+        let output = register(&app, &path).unwrap();
+        assert!(output["wms"].is_null());
+        assert!(output["wfs"].is_null());
+        assert!(output["xyz"].as_str().unwrap().ends_with(".webp"));
+
+        let capabilities = wms(
+            State(app.clone()),
+            Query(HashMap::from([
+                ("SERVICE".into(), "WMS".into()),
+                ("REQUEST".into(), "GetCapabilities".into()),
+            ])),
+            HeaderMap::new(),
+        )
+        .await;
+        let capabilities = axum::body::to_bytes(capabilities.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(!String::from_utf8_lossy(&capabilities).contains(&id));
+
+        let response = wms(
+            State(app),
+            Query(HashMap::from([
+                ("SERVICE".into(), "WMS".into()),
+                ("REQUEST".into(), "GetMap".into()),
+                ("LAYERS".into(), id),
+                ("CRS".into(), "EPSG:3857".into()),
+                (
+                    "BBOX".into(),
+                    "-20037508,-20037508,20037508,20037508".into(),
+                ),
+                ("WIDTH".into(), "16".into()),
+                ("HEIGHT".into(), "16".into()),
+                ("FORMAT".into(), "image/png".into()),
+            ])),
+            HeaderMap::new(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
     }
 
     #[tokio::test]
@@ -3292,6 +3487,31 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn manage_delete_batch_moves_multiple_items_and_unregisters_services() {
+        let temp = tempfile::tempdir().unwrap();
+        let mbtiles = temp.path().join("batch.mbtiles");
+        let (app, id) = test_app_with_format(&mbtiles, ImageFormat::Png);
+        let folder = temp.path().join("survey");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("keep.txt"), b"folder content").unwrap();
+
+        let Json(result) = manage_delete_batch(
+            State(app.clone()),
+            Json(PathsBody {
+                paths: vec![mbtiles.display().to_string(), folder.display().to_string()],
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result["deleted"], 2);
+        assert!(!mbtiles.exists());
+        assert!(!folder.exists());
+        assert!(!app.tiles.lock().contains_key(&id));
+        let trash = temp.path().join(".hkgeotiles-trash");
+        assert_eq!(std::fs::read_dir(trash).unwrap().count(), 2);
+    }
+
     #[test]
     fn trash_rejects_unsupported_and_hidden_paths() {
         let temp = tempfile::tempdir().unwrap();
@@ -3360,6 +3580,21 @@ mod tests {
         assert_eq!(loaded_config.mbtiles_name, "Shared layer");
         assert_eq!(loaded_config.tile_workers, 7);
         assert_eq!(loaded_ui, ui);
+    }
+
+    #[test]
+    fn login_failures_lock_after_five_attempts_and_can_reset() {
+        let client = format!("login-test-{}", uuid::Uuid::new_v4());
+        login_failures().lock().remove(&client);
+        for _ in 0..4 {
+            record_login_failure(&client);
+            assert!(login_blocked(&client).is_none());
+        }
+        record_login_failure(&client);
+        assert!(login_blocked(&client).is_some());
+
+        login_failures().lock().remove(&client);
+        assert!(login_blocked(&client).is_none());
     }
 
     #[test]

@@ -294,9 +294,12 @@
       <label class="field"><span data-t="資料夾|Folder"></span>
         <span class="inline"><input id="manage-dir" spellcheck="false"><button type="button" class="ghost" data-browse="#manage-dir" data-browse-mode="dir" data-t="瀏覽…|Browse…"></button></span>
       </label>
-      <div class="btns">
+      <div class="btns manage-batch-controls">
         <button type="button" class="ghost" id="manage-up" aria-label="Parent folder">↑</button>
         <button type="button" class="ghost" id="manage-refresh" data-t="重新整理|Refresh"></button>
+        <label class="manage-select-all"><input type="checkbox" id="manage-select-all"> <span data-t="全選|Select all"></span></label>
+        <button type="button" class="danger" id="manage-delete-selected" disabled data-t="刪除所選|Delete selected"></button>
+        <span class="muted" id="manage-selected-count"></span>
       </div>
       <div id="manage-items" class="manage-list"></div>
       <div class="manage-head">

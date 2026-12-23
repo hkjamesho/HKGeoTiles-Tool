@@ -103,7 +103,11 @@ summary { cursor: pointer; padding: 8px 0; font-weight: 600; }
 .manage-head h3 { margin: 0; }
 .manage-head button { padding: 3px 8px; font-size: 12px; }
 .manage-list { border-top: 1px solid var(--border); }
-.manage-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--border); }
+.manage-batch-controls { align-items: center; }
+.manage-select-all { display: inline-flex; align-items: center; gap: 5px; min-height: 34px; font-size: 12.5px; }
+.manage-select { width: 16px; height: 16px; }
+.manage-row { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 7px 4px; border-bottom: 1px solid var(--border); }
+.manage-row.selected { background: color-mix(in srgb, var(--accent) 9%, transparent); }
 .manage-name { min-width: 0; overflow-wrap: anywhere; font-size: 12.5px; }
 .manage-size { color: var(--muted); font-size: 11px; white-space: nowrap; }
 .manage-actions { display: flex; flex-wrap: wrap; gap: 5px; }
@@ -221,8 +225,8 @@ dialog footer .muted { flex: 1; font-size: 12px; }
 @container (max-width: 430px) {
   .tabs button { min-height: 44px; padding: 8px 4px; }
   .pane { padding: 8px 12px; }
-  .manage-row { grid-template-columns: minmax(0, 1fr) auto; }
-  .manage-actions { grid-column: 1 / -1; justify-content: flex-end; }
+  .manage-row { grid-template-columns: 18px minmax(0, 1fr) auto; }
+  .manage-actions { grid-column: 2 / -1; justify-content: flex-end; }
   .actions { padding: 8px 10px; }
   .actions .btns { gap: 5px; }
   .actions button { padding-inline: 7px; font-size: 13px; }
