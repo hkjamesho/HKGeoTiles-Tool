@@ -4,6 +4,7 @@ use crate::geotiff::{ElevationMode, GeoTiff, decode_terrain_height, encode_terra
 use crate::jobs::Ctx;
 use anyhow::{Context, Result, bail};
 use image::{ImageBuffer, Rgba, RgbaImage};
+use parking_lot::Mutex;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -114,7 +115,7 @@ pub struct RenderOpts {
 pub struct Source {
     path: PathBuf,
     assume_hk80: bool,
-    tiff: OnceLock<Arc<GeoTiff>>,
+    tiff: Arc<Mutex<Option<Arc<GeoTiff>>>>,
     merc_extent: OnceLock<Bounds>,
     /// Exclusive map area in HK80 metres (index neatline); `None` = whole raster.
     pub footprint: Option<Footprint>,
@@ -137,7 +138,7 @@ impl Source {
         Source {
             path: path.to_path_buf(),
             assume_hk80,
-            tiff: OnceLock::new(),
+            tiff: Arc::new(Mutex::new(None)),
             merc_extent: OnceLock::new(),
             footprint: None,
             cutline: None,
@@ -151,7 +152,7 @@ impl Source {
     #[cfg(test)]
     pub fn new(tiff: Arc<GeoTiff>) -> Self {
         let s = Self::deferred(&tiff.path, true);
-        let _ = s.tiff.set(tiff);
+        *s.tiff.lock() = Some(tiff);
         s
     }
 
@@ -160,12 +161,25 @@ impl Source {
     }
 
     pub fn tiff(&self) -> Result<Arc<GeoTiff>> {
-        if let Some(t) = self.tiff.get() {
-            return Ok(t.clone());
+        let mut cached = self.tiff.lock();
+        if let Some(tiff) = cached.as_ref() {
+            return Ok(tiff.clone());
         }
-        let t = Arc::new(GeoTiff::open(&self.path, self.assume_hk80)?);
-        let _ = self.tiff.set(t.clone());
-        Ok(t)
+        let tiff = Arc::new(GeoTiff::open(&self.path, self.assume_hk80)?);
+        *cached = Some(tiff.clone());
+        Ok(tiff)
+    }
+
+    pub fn release_resources(&self) {
+        let cached = self.tiff.lock().take();
+        if let Some(tiff) = cached {
+            tiff.release_resources();
+        }
+    }
+
+    #[cfg(test)]
+    fn has_cached_tiff(&self) -> bool {
+        self.tiff.lock().is_some()
     }
 
     /// Web-Mercator extent of the part of the raster that can be drawn.
@@ -174,7 +188,12 @@ impl Source {
         if let Some(b) = self.merc_extent.get() {
             return Ok(*b);
         }
-        let mut b = self.tiff()?.merc_bounds()?;
+        let cached = self.tiff.lock().clone();
+        let mut b = if let Some(tiff) = cached {
+            tiff.merc_bounds()?
+        } else {
+            GeoTiff::open(&self.path, self.assume_hk80)?.merc_bounds()?
+        };
         for f in [&self.footprint, &self.cutline].into_iter().flatten() {
             let fb = geo::bounds_to_merc(Crs::Hk80, &f.bounds)?;
             b = [
@@ -196,6 +215,8 @@ struct BuildState {
     completed_zooms: Vec<u8>,
     #[serde(default, rename = "progressiveSources")]
     progressive_sources: Vec<PathBuf>,
+    #[serde(default, rename = "progressiveBounds")]
+    progressive_bounds: Option<Bounds>,
 }
 
 pub struct BuildResult {
@@ -929,6 +950,7 @@ pub fn append_xyz_source(
         std::fs::write(&state_path, serde_json::to_vec_pretty(&state)?)?;
         return Ok(());
     }
+    state.progressive_bounds = Some(geo::union(state.progressive_bounds, &bounds));
     let Some((x0, y0, x1, y1)) = geo::tile_range(zmax, &bounds) else {
         state.progressive_sources.push(source.path.clone());
         std::fs::write(&state_path, serde_json::to_vec_pretty(&state)?)?;
@@ -991,9 +1013,7 @@ pub fn append_xyz_source(
     for result in results {
         result?;
     }
-    if let Some(tiff) = source.tiff.get() {
-        tiff.release_resources();
-    }
+    source.release_resources();
     state.progressive_sources.push(source.path.clone());
     std::fs::write(&state_path, serde_json::to_vec_pretty(&state)?)?;
     Ok(())
@@ -1009,23 +1029,6 @@ pub fn build_xyz(
     zmax: u8,
     ctx: &Ctx,
 ) -> Result<BuildResult> {
-    let mut extent: Option<Bounds> = None;
-    for s in sources {
-        let b = s.merc_bounds()?;
-        if b[0] < b[2] && b[1] < b[3] {
-            extent = Some(geo::union(extent, &b));
-        }
-    }
-    let Some(extent) = extent else {
-        bail!("沒有可渲染的圖源範圍")
-    };
-    let candidates = geo::count_tiles(zmax, zmax, &extent);
-    if candidates > opts.max_candidates {
-        bail!(
-            "Z{zmax} 候選圖磚 {candidates} 超過上限 {}；請縮小範圍或降低最大 Zoom",
-            opts.max_candidates
-        );
-    }
     std::fs::create_dir_all(xyz)?;
     let sig = signature(sources, opts, zmin, zmax);
     let source_paths = sources
@@ -1037,8 +1040,31 @@ pub fn build_xyz(
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default();
+    let progressive_complete = state.progressive_sources == source_paths;
+    let mut extent = if progressive_complete {
+        state.progressive_bounds
+    } else {
+        None
+    };
+    if extent.is_none() {
+        for source in sources {
+            let bounds = source.merc_bounds()?;
+            if bounds[0] < bounds[2] && bounds[1] < bounds[3] {
+                extent = Some(geo::union(extent, &bounds));
+            }
+        }
+    }
+    let Some(extent) = extent else {
+        bail!("沒有可渲染的圖源範圍")
+    };
+    let candidates = geo::count_tiles(zmax, zmax, &extent);
+    if candidates > opts.max_candidates {
+        bail!(
+            "Z{zmax} 候選圖磚 {candidates} 超過上限 {}；請縮小範圍或降低最大 Zoom",
+            opts.max_candidates
+        );
+    };
     if state.signature != sig {
-        let progressive_complete = state.progressive_sources == source_paths;
         if progressive_complete {
             state.signature = sig;
             if !state.completed_zooms.contains(&zmax) {
@@ -1056,6 +1082,7 @@ pub fn build_xyz(
                 signature: sig,
                 completed_zooms: vec![],
                 progressive_sources: vec![],
+                progressive_bounds: None,
             };
             std::fs::write(&state_path, serde_json::to_vec_pretty(&state)?)?;
         }
@@ -1174,9 +1201,7 @@ pub fn build_xyz(
                 result?;
             }
             offset += n;
-            if let Some(tiff) = source.tiff.get() {
-                tiff.release_resources();
-            }
+            source.release_resources();
         }
         state.completed_zooms.push(zmax);
         std::fs::write(&state_path, serde_json::to_vec_pretty(&state)?)?;
@@ -1333,7 +1358,7 @@ mod tests {
         let r = build_xyz(&sources, &out, &opts, 14, 16, &ctx).unwrap();
         assert!(r.tiles >= 3);
         for source in &sources {
-            assert_eq!(source.tiff().unwrap().retained_resources_for_test(), (0, 0));
+            assert!(!source.has_cached_tiff());
         }
         let (lon, lat) = geo::hk80_to_lonlat(833300.0, 816900.0).unwrap();
         let (mx, my) = geo::lonlat_to_merc(lon, lat);
@@ -1388,14 +1413,17 @@ mod tests {
         append_xyz_source(&sources[1], &out, &opts, 16, &ctx).unwrap();
         assert!(out.join("16").is_dir());
         assert!(!out.join("metadata.json").exists());
+        assert!(sources.iter().all(|source| !source.has_cached_tiff()));
 
         let result = build_xyz(&sources, &out, &opts, 14, 16, &ctx).unwrap();
         assert!(result.tiles >= 3);
         assert!(out.join("metadata.json").exists());
+        assert!(sources.iter().all(|source| !source.has_cached_tiff()));
         let state: BuildState =
             serde_json::from_slice(&std::fs::read(out.join("build-state.json")).unwrap()).unwrap();
         assert!(state.completed_zooms.contains(&16));
         assert_eq!(state.progressive_sources.len(), sources.len());
+        assert!(state.progressive_bounds.is_some());
     }
 
     #[test]

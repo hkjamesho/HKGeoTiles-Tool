@@ -2715,6 +2715,23 @@ fn download_and_stage(
         .iter()
         .map(|entry| (entry.item.id.as_str(), entry))
         .collect::<HashMap<_, _>>();
+    let cached = g
+        .entries
+        .iter()
+        .filter(|entry| {
+            g.cache
+                .join(".state")
+                .join(&entry.item.sheet)
+                .join("complete.json")
+                .is_file()
+        })
+        .count();
+    ctx.log(&format!(
+        "檢查 {} 個圖幅：{} 個已有完成標記，{} 個需要下載或重新檢查；使用 GeoTIFF 快取時只讀取檔案資訊。",
+        g.entries.len(),
+        cached,
+        g.entries.len() - cached
+    ));
     let mut order = (0..g.entries.len()).collect::<Vec<_>>();
     if g.clip && !g.note.starts_with("混合") {
         order.sort_by(|a, b| g.entries[*a].item.sheet.cmp(&g.entries[*b].item.sheet));

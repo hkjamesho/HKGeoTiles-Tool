@@ -469,9 +469,45 @@ struct Marker {
     url: String,
     raw_name: String,
     raw_size: u64,
+    #[serde(default)]
+    raw_modified: Option<u64>,
     tiffs: Vec<String>,
     sizes: HashMap<String, u64>,
+    #[serde(default)]
+    modified: HashMap<String, u64>,
     sha256: Value,
+}
+
+fn modified_seconds(path: &Path) -> Option<u64> {
+    path.metadata()
+        .ok()?
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|time| time.as_secs())
+}
+
+fn marker_files_match(marker: &Marker, raw: &Path, paths: &[PathBuf]) -> bool {
+    let raw_meta_matches = std::fs::metadata(raw).ok().map(|meta| meta.len())
+        == Some(marker.raw_size)
+        && marker
+            .raw_modified
+            .is_none_or(|stamp| modified_seconds(raw) == Some(stamp));
+    raw_meta_matches
+        && paths.iter().all(|path| {
+            let Some(name) = path
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+            else {
+                return false;
+            };
+            std::fs::metadata(path).ok().map(|meta| meta.len()) == marker.sizes.get(&name).copied()
+                && marker
+                    .modified
+                    .get(&name)
+                    .is_none_or(|stamp| modified_seconds(path) == Some(*stamp))
+        })
 }
 
 fn cache_hashes(raw: &Path, dest: &Path, ctx: &Ctx) -> Result<Value> {
@@ -531,22 +567,11 @@ pub fn download(
     {
         let raw = originals.join(&m.raw_name);
         let paths: Vec<PathBuf> = m.tiffs.iter().map(|n| dest.join(n)).collect();
-        let sizes_ok = paths.iter().all(|p| {
-            std::fs::metadata(p).ok().map(|x| x.len())
-                == m.sizes
-                    .get(&p.file_name().unwrap().to_string_lossy().to_string())
-                    .copied()
-        });
-        if m.url == url
-            && std::fs::metadata(&raw).map(|x| x.len()).ok() == Some(m.raw_size)
-            && sizes_ok
-        {
-            ctx.log(&format!("校驗快取 SHA-256：{sheet}"));
-            let actual = cache_hashes(&raw, &dest, ctx)?;
-            if m.sha256 != actual {
-                bail!("本機快取 SHA-256 不符：{sheet}；保留檔案並停止，請核對或另用新工作資料夾");
-            }
-            ctx.log(&format!("使用已驗證本機快取：{sheet}（不重新下載）"));
+        if m.url == url && marker_files_match(&m, &raw, &paths) {
+            ctx.log(&format!(
+                "使用本機 GeoTIFF 快取：{sheet}（{} 個檔案，不重新下載或 SHA-256 全檔讀取）",
+                paths.len()
+            ));
             return Ok(paths);
         }
     }
@@ -592,15 +617,21 @@ pub fn download(
             .with_context(|| format!("移除未完成的舊下載：{}", raw.display()))?;
     }
     std::fs::rename(&tmp, &raw)?;
+    let modified = sizes
+        .keys()
+        .filter_map(|name| modified_seconds(&dest.join(name)).map(|stamp| (name.clone(), stamp)))
+        .collect();
     let m = Marker {
         url: url.into(),
         raw_name,
         raw_size: std::fs::metadata(&raw)?.len(),
+        raw_modified: modified_seconds(&raw),
         tiffs: paths
             .iter()
             .map(|p| p.file_name().unwrap().to_string_lossy().into())
             .collect(),
         sizes,
+        modified,
         sha256: cache_hashes(&raw, &dest, ctx)?,
     };
     std::fs::write(&marker, serde_json::to_vec_pretty(&m)?)?;
@@ -762,6 +793,29 @@ mod tests {
     #[test]
     fn bundled_intermediate_and_client_build() {
         build_client().unwrap();
+    }
+
+    #[test]
+    fn marker_validation_accepts_legacy_size_only_markers() {
+        let dir = tempfile::tempdir().unwrap();
+        let raw = dir.path().join("sheet.zip");
+        let tiff = dir.path().join("sheet.tif");
+        std::fs::write(&raw, b"archive").unwrap();
+        std::fs::write(&tiff, b"geotiff").unwrap();
+        let marker = Marker {
+            url: "https://example.invalid/sheet.zip".into(),
+            raw_name: "sheet.zip".into(),
+            raw_size: 7,
+            raw_modified: None,
+            tiffs: vec!["sheet.tif".into()],
+            sizes: HashMap::from([("sheet.tif".into(), 7)]),
+            modified: HashMap::new(),
+            sha256: Value::Null,
+        };
+
+        assert!(marker_files_match(&marker, &raw, &[tiff.clone()]));
+        std::fs::write(&tiff, b"changed size").unwrap();
+        assert!(!marker_files_match(&marker, &raw, &[tiff]));
     }
 
     #[test]
