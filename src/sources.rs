@@ -2321,6 +2321,7 @@ fn render_group(
             &meta,
             ctx,
         )?);
+        let mut processes = vec![dir.clone()];
         let qbase = quality_base(c, out_base);
         for fmt in c.extra_formats() {
             ctx.check()?;
@@ -2340,9 +2341,132 @@ fn render_group(
                 &meta,
                 ctx,
             )?);
+            processes.push(extra_dir);
+        }
+        if c.mbtiles {
+            cleanup_finished_processes(&processes, ctx)?;
         }
     }
     Ok(done)
+}
+
+fn publish_folder(work: &Path) -> PathBuf {
+    work.join("publish")
+}
+
+fn relocate_mbtiles(work: &Path, packed: &Path) -> Result<PathBuf> {
+    let folder = publish_folder(work);
+    std::fs::create_dir_all(&folder)?;
+    let name = packed
+        .file_name()
+        .ok_or_else(|| anyhow!("MBTiles 名稱無效"))?;
+    let label = name.to_string_lossy();
+    if label.contains(['/', '\\']) || label.starts_with('.') {
+        bail!("MBTiles 名稱無效");
+    }
+    let dest = folder.join(name);
+    if packed
+        .canonicalize()
+        .unwrap_or_else(|_| packed.to_path_buf())
+        == dest.canonicalize().unwrap_or_else(|_| dest.clone())
+    {
+        return Ok(dest);
+    }
+    let staging = folder.join(format!(".{label}.partial"));
+    let _ = std::fs::remove_file(&staging);
+    if std::fs::rename(packed, &staging).is_err() {
+        std::fs::copy(packed, &staging)
+            .with_context(|| format!("無法複製至 publish：{}", packed.display()))?;
+        std::fs::remove_file(packed)
+            .with_context(|| format!("已複製但無法刪除原 MBTiles：{}", packed.display()))?;
+    }
+    if dest.exists() {
+        let backup = dest.with_extension("mbtiles.backup");
+        let _ = std::fs::remove_file(&backup);
+        std::fs::rename(&dest, &backup)
+            .with_context(|| format!("無法替換 publish 內的舊檔：{}", dest.display()))?;
+        if let Err(error) = std::fs::rename(&staging, &dest) {
+            let _ = std::fs::rename(&backup, &dest);
+            return Err(error).with_context(|| format!("無法移至 publish：{}", dest.display()));
+        }
+        let _ = std::fs::remove_file(&backup);
+    } else if let Err(error) = std::fs::rename(&staging, &dest) {
+        let _ = std::fs::remove_file(&staging);
+        return Err(error).with_context(|| format!("無法移至 publish：{}", dest.display()));
+    }
+    Ok(dest)
+}
+
+fn delete_process_folder(dir: &Path, ctx: &Ctx) -> Result<()> {
+    if !dir.exists() {
+        return Ok(());
+    }
+    let dir = dir.canonicalize()?;
+    if !dir.is_dir() {
+        bail!("處理資料夾不是資料夾：{}", dir.display());
+    }
+    let name = dir
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("");
+    if name.is_empty() || matches!(name, "publish" | "geotiff" | ".state") {
+        bail!("拒絕刪除受保護資料夾：{}", dir.display());
+    }
+    if dir.join("geotiff").exists() || dir.join(".state").exists() {
+        bail!("處理資料夾含下載快取，已停止刪除：{}", dir.display());
+    }
+    if !dir.join("xyz").is_dir() {
+        bail!("不是處理資料夾：{}", dir.display());
+    }
+    for entry in std::fs::read_dir(&dir)?.flatten() {
+        let filename = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if filename.ends_with(".tif") || filename.ends_with(".tiff") {
+            bail!("處理資料夾含 GeoTIFF，已停止刪除：{}", dir.display());
+        }
+    }
+    ctx.log(&format!("刪除處理資料夾：{}", dir.display()));
+    std::fs::remove_dir_all(&dir)
+        .with_context(|| format!("無法刪除處理資料夾：{}", dir.display()))?;
+    let mut parent = dir.parent();
+    while let Some(current) = parent {
+        let current_name = current
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("");
+        if !matches!(
+            current_name,
+            "ZoomRangesV38" | "jpeg" | "webp" | "Formats" | "Quality"
+        ) {
+            break;
+        }
+        if std::fs::read_dir(current)
+            .ok()
+            .and_then(|mut entries| entries.next())
+            .is_some()
+        {
+            break;
+        }
+        if std::fs::remove_dir(current).is_err() {
+            break;
+        }
+        parent = current.parent();
+    }
+    Ok(())
+}
+
+fn pack_and_publish(
+    c: &Config,
+    dir: &Path,
+    xyz: &Path,
+    name: &str,
+    meta: &[(String, String)],
+    ctx: &Ctx,
+) -> Result<String> {
+    let info = mbtiles::pack(xyz, dir, name, meta, ctx)?;
+    ctx.log(&format!("{}：{} 個圖磚", info.name, info.tiles));
+    let published = relocate_mbtiles(&c.work_dir(), &info.path)?;
+    ctx.log(&format!("已移至 publish：{}", published.display()));
+    Ok(published.display().to_string())
 }
 
 fn publish_tiles(
@@ -2354,12 +2478,17 @@ fn publish_tiles(
     ctx: &Ctx,
 ) -> Result<String> {
     if c.mbtiles {
-        let info = mbtiles::pack(xyz, dir, name, meta, ctx)?;
-        ctx.log(&format!("{}：{} 個圖磚", info.name, info.tiles));
-        Ok(info.path.display().to_string())
+        pack_and_publish(c, dir, xyz, name, meta, ctx)
     } else {
         Ok(xyz.display().to_string())
     }
+}
+
+fn cleanup_finished_processes(dirs: &[PathBuf], ctx: &Ctx) -> Result<()> {
+    for dir in dirs.iter().rev() {
+        delete_process_folder(dir, ctx)?;
+    }
+    Ok(())
 }
 
 pub fn run(c: &Config, ctx: &Ctx) -> Result<String> {
@@ -2479,14 +2608,15 @@ pub fn pack_existing(c: &Config, ctx: &Ctx) -> Result<String> {
                 let dir = batch_dir(c, &q, a, b);
                 let xyz = dir.join("xyz");
                 if xyz.join("metadata.json").is_file() {
-                    let info = mbtiles::pack(
-                        &xyz,
+                    let mut processes = vec![dir.clone()];
+                    done.push(pack_and_publish(
+                        c,
                         &dir,
+                        &xyz,
                         &format_name(&g.name, c.tile_format),
                         &g.extra_meta,
                         ctx,
-                    )?;
-                    done.push(info.path.display().to_string());
+                    )?);
                     for fmt in c.extra_formats() {
                         ctx.check()?;
                         let edir = format_dir(&base, fmt);
@@ -2498,15 +2628,17 @@ pub fn pack_existing(c: &Config, ctx: &Ctx) -> Result<String> {
                             render::worker_count(c.tile_workers),
                             ctx,
                         )?;
-                        let info = mbtiles::pack(
-                            &extra_dir.join("xyz"),
+                        done.push(pack_and_publish(
+                            c,
                             &extra_dir,
+                            &extra_dir.join("xyz"),
                             &format_name(&g.name, fmt),
                             &g.extra_meta,
                             ctx,
-                        )?;
-                        done.push(info.path.display().to_string());
+                        )?);
+                        processes.push(extra_dir);
                     }
+                    cleanup_finished_processes(&processes, ctx)?;
                 }
             }
         }
@@ -2786,6 +2918,48 @@ pub fn index_geojson(c: &Config) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn completed_mbtiles_move_to_publish_and_process_folder_is_removed() {
+        let temp = tempfile::tempdir().unwrap();
+        let work = temp.path();
+        let process = work.join("SurveySheets/job/Quality/ZoomRangesV38/Render-Z1-Z2");
+        let xyz = process.join("xyz/1/0");
+        std::fs::create_dir_all(&xyz).unwrap();
+        std::fs::write(xyz.join("0.png"), b"tile").unwrap();
+        std::fs::write(process.join("xyz/metadata.json"), br#"{"format":"png"}"#).unwrap();
+        let cache = work.join("SurveySheets/job");
+        std::fs::create_dir_all(cache.join("geotiff")).unwrap();
+        std::fs::write(cache.join("geotiff/keep.tif"), b"source").unwrap();
+
+        let packed = mbtiles::pack(
+            &process.join("xyz"),
+            &process,
+            "Layer",
+            &[],
+            &Ctx::detached(),
+        )
+        .unwrap();
+        let published = relocate_mbtiles(work, &packed.path).unwrap();
+        assert_eq!(
+            published,
+            work.join("publish").join(packed.path.file_name().unwrap())
+        );
+        assert!(published.is_file());
+        assert!(!packed.path.exists());
+        delete_process_folder(&process, &Ctx::detached()).unwrap();
+        assert!(!process.exists());
+        assert!(!work.join("SurveySheets/job/Quality/ZoomRangesV38").exists());
+        assert!(published.is_file());
+        assert_eq!(
+            std::fs::read(cache.join("geotiff/keep.tif")).unwrap(),
+            b"source"
+        );
+
+        std::fs::create_dir_all(cache.join("xyz")).unwrap();
+        assert!(delete_process_folder(&cache, &Ctx::detached()).is_err());
+        assert!(cache.join("geotiff/keep.tif").is_file());
+    }
 
     #[test]
     fn zoom_batch_plans() {

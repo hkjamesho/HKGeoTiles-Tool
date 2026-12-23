@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="/ui/vendor/maplibre-gl.css">
 <link rel="stylesheet" href="/ui/app.css">
 <script src="/ui/vendor/maplibre-gl.js" defer></script>
-<script src="/ui/app.js?v=5.2.11" defer></script>
+<script src="/ui/app.js?v=5.3.0" defer></script>
 </head>
 <body>
 <header class="top">
@@ -241,6 +241,7 @@
       <label class="field"><span data-t="轉磚 workers|Tile workers"></span><select data-k="tile_workers" data-num><option value="0" data-t="自動（CPU／記憶體）|Auto (CPU / RAM)"></option><option value="1">1</option><option value="2">2</option><option value="4">4</option><option value="8">8</option><option value="12">12</option><option value="16">16</option><option value="24">24</option><option value="32">32</option><option value="48">48</option><option value="64">64</option><option value="128">128</option><option value="256">256</option><option value="512">512</option><option value="1024">1024</option><option value="2048">2048</option></select></label>
     </div>
     <label class="check"><input type="checkbox" data-k="mbtiles"><span data-t="完成後自動打包 MBTiles|Pack MBTiles after rendering"></span></label>
+    <p class="hint" data-t="MBTiles 完成後會移到工作資料夾的 publish，並刪除該次 XYZ 處理資料夾。下載的 GeoTIFF 快取會保留。|Finished MBTiles are moved to the work folder’s publish directory, then that XYZ process folder is deleted. Downloaded GeoTIFF caches are kept."></p>
     <label class="check"><input type="checkbox" data-k="export_jpeg"><span data-t="同時另存 JPEG（.jpg，透明變白，品質 90）|Also export JPEG (.jpg, transparency becomes white, quality 90)"></span></label>
     <label class="check"><input type="checkbox" data-k="export_webp"><span data-t="同時另存 WebP（無損，保留透明）|Also export lossless WebP (keeps transparency)"></span></label>
     <p class="hint" data-t="主格式預設 PNG。選 JPEG 或 WebP 會直接以該格式渲染；勾選「同時另存」則在渲染後轉檔，不必重算原圖。非 PNG 輸出在 Formats/jpeg 或 Formats/webp。|PNG is the default. Choosing JPEG or WebP renders in that format. “Also export” transcodes after rendering, without warping the source again. Non-PNG output goes under Formats/jpeg or Formats/webp."></p>
