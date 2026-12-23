@@ -253,13 +253,13 @@ async fn public_services(State(app): St, headers: HeaderMap) -> Json<Value> {
     let layers = tiles
         .iter()
         .map(|(id, reader)| {
-            let format = tile_mime(reader.format());
+            let wms_format = tile_mime(reader.format());
             json!({
                 "id": id,
                 "name": reader.metadata.get("name").map(String::as_str).unwrap_or(id),
                 "xyz": xyz_template(&base, id, reader.format()),
-                "wmts": format!("{base}/geoserver/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER={id}&STYLE=default&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={{TileMatrix}}&TILEROW={{TileRow}}&TILECOL={{TileCol}}&FORMAT={format}"),
-                "wms": format!("{base}/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS={id}&CRS=EPSG:3857&BBOX=-20037508,-20037508,20037508,20037508&WIDTH=512&HEIGHT=512&FORMAT={format}"),
+                "wmts": format!("{base}/geoserver/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER={id}&STYLE=default&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={{TileMatrix}}&TILEROW={{TileRow}}&TILECOL={{TileCol}}&FORMAT=image/png"),
+                "wms": format!("{base}/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS={id}&CRS=EPSG:3857&BBOX=-20037508,-20037508,20037508,20037508&WIDTH=512&HEIGHT=512&FORMAT={wms_format}"),
                 "wfs": format!("{base}/geoserver/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=hkgeotiles%3Atile_layers&outputFormat=application%2Fgeo%2Bjson&CQL_FILTER=id%3D%27{id}%27")
             })
         })
@@ -896,7 +896,7 @@ fn register(app: &App, p: &Path) -> Result<Value> {
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| format!("{}-{}", d.as_secs(), d.subsec_nanos()))
         .unwrap_or_else(|| "unknown".into());
-    let wmts_format = tile_mime(r.format());
+    let wmts_format = "image/png";
     Ok(json!({
         "id": id, "path": p.display().to_string(), "name": p.file_name().unwrap().to_string_lossy(),
         "size": m.len(), "modified": modified.map(|t| chrono::DateTime::<chrono::Local>::from(t).to_rfc3339()),
@@ -1551,7 +1551,7 @@ fn wmts_capabilities(app: &App, base: &str) -> String {
                 .get("name")
                 .map(String::as_str)
                 .unwrap_or(id);
-            let format = tile_mime(reader.format());
+            let format = "image/png";
             let minzoom = reader
                 .metadata
                 .get("minzoom")
@@ -1681,7 +1681,7 @@ async fn wmts(
                 return (StatusCode::BAD_REQUEST, "unsupported image FORMAT").into_response();
             }
         },
-        None => None,
+        None => Some(ImageFormat::Png),
     };
     serve_tile(app, id.to_string(), z, x, y, requested).await
 }
@@ -2344,16 +2344,25 @@ pub fn serve_mbtiles(file: &Path, port: u16, lan: bool) -> Result<()> {
 mod tests {
     use super::*;
 
-    fn test_app(path: &Path) -> (Arc<App>, String) {
+    fn test_app_with_format(path: &Path, format: ImageFormat) -> (Arc<App>, String) {
         let db = rusqlite::Connection::open(path).unwrap();
         db.execute_batch(
             "CREATE TABLE metadata (name TEXT PRIMARY KEY, value TEXT);
              CREATE TABLE tiles (zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB);
              INSERT INTO metadata VALUES ('name', 'Test layer');
-             INSERT INTO metadata VALUES ('format', 'png');
              INSERT INTO metadata VALUES ('minzoom', '0');
              INSERT INTO metadata VALUES ('maxzoom', '0');
              INSERT INTO metadata VALUES ('bounds', '113,22,115,24');",
+        )
+        .unwrap();
+        let stored = match format {
+            ImageFormat::Jpeg => "jpg",
+            ImageFormat::WebP => "webp",
+            _ => "png",
+        };
+        db.execute(
+            "INSERT INTO metadata VALUES ('format', ?1)",
+            rusqlite::params![stored],
         )
         .unwrap();
         let mut cursor = std::io::Cursor::new(Vec::new());
@@ -2362,7 +2371,7 @@ mod tests {
             256,
             image::Rgba([40, 120, 200, 255]),
         ))
-        .write_to(&mut cursor, ImageFormat::Png)
+        .write_to(&mut cursor, format)
         .unwrap();
         db.execute(
             "INSERT INTO tiles VALUES (0, 0, 0, ?1)",
@@ -2384,6 +2393,10 @@ mod tests {
         });
         let output = register(&app, path).unwrap();
         (app, output["id"].as_str().unwrap().to_string())
+    }
+
+    fn test_app(path: &Path) -> (Arc<App>, String) {
+        test_app_with_format(path, ImageFormat::Png)
     }
 
     #[tokio::test]
@@ -2670,6 +2683,51 @@ mod tests {
         let mut restored = Vec::new();
         decoder.read_to_end(&mut restored).unwrap();
         assert_eq!(restored, original);
+    }
+
+    #[tokio::test]
+    async fn wmts_transcodes_webp_mbtiles_to_png_for_gis_clients() {
+        let temp = tempfile::tempdir().unwrap();
+        let (app, id) = test_app_with_format(&temp.path().join("webp.mbtiles"), ImageFormat::WebP);
+
+        let capabilities = wmts(
+            State(app.clone()),
+            Query(HashMap::from([
+                ("SERVICE".into(), "WMTS".into()),
+                ("REQUEST".into(), "GetCapabilities".into()),
+            ])),
+            HeaderMap::new(),
+        )
+        .await;
+        let capabilities = axum::body::to_bytes(capabilities.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let capabilities = String::from_utf8_lossy(&capabilities);
+        assert!(capabilities.contains("<Format>image/png</Format>"));
+        assert!(!capabilities.contains("<Format>image/webp</Format>"));
+        assert!(capabilities.contains("FORMAT=image/png"));
+
+        let response = wmts(
+            State(app),
+            Query(HashMap::from([
+                ("SERVICE".into(), "WMTS".into()),
+                ("REQUEST".into(), "GetTile".into()),
+                ("LAYER".into(), id),
+                ("TILEMATRIXSET".into(), "GoogleMapsCompatible".into()),
+                ("TILEMATRIX".into(), "0".into()),
+                ("TILEROW".into(), "0".into()),
+                ("TILECOL".into(), "0".into()),
+                ("FORMAT".into(), "image/png".into()),
+            ])),
+            HeaderMap::new(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "image/png");
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(&bytes[..8], [137, 80, 78, 71, 13, 10, 26, 10]);
     }
 
     #[tokio::test]
