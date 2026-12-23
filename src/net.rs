@@ -510,6 +510,14 @@ fn marker_files_match(marker: &Marker, raw: &Path, paths: &[PathBuf]) -> bool {
         })
 }
 
+fn validate_cached_tiffs(paths: &[PathBuf]) -> Result<()> {
+    for path in paths {
+        crate::geotiff::GeoTiff::open(path, true)
+            .with_context(|| format!("本機快取 GeoTIFF 無效：{}", path.display()))?;
+    }
+    Ok(())
+}
+
 fn cache_hashes(raw: &Path, dest: &Path, ctx: &Ctx) -> Result<Value> {
     let mut files = serde_json::Map::new();
     let mut entries: Vec<PathBuf> = std::fs::read_dir(dest)?
@@ -568,6 +576,7 @@ pub fn download(
         let raw = originals.join(&m.raw_name);
         let paths: Vec<PathBuf> = m.tiffs.iter().map(|n| dest.join(n)).collect();
         if m.url == url && marker_files_match(&m, &raw, &paths) {
+            validate_cached_tiffs(&paths)?;
             ctx.log(&format!(
                 "使用本機 GeoTIFF 快取：{sheet}（{} 個檔案，不重新下載或 SHA-256 全檔讀取）",
                 paths.len()
@@ -586,17 +595,15 @@ pub fn download(
     let stage = state.join("extract.partial");
     let _ = std::fs::remove_dir_all(&stage);
     let paths = extract(&tmp, &stage).with_context(|| sheet.to_string())?;
-    for p in &paths {
-        let g = crate::geotiff::GeoTiff::open(p, true);
-        match g {
-            Ok(g) => ctx.log(&format!(
-                "已讀取 TIFF：{}，{}×{}",
-                p.file_name().unwrap().to_string_lossy(),
-                g.width,
-                g.height
-            )),
-            Err(e) => ctx.log(&format!("注意：{e:#}")),
-        }
+    validate_cached_tiffs(&paths).with_context(|| format!("下載的圖幅 GeoTIFF 無效：{sheet}"))?;
+    for path in &paths {
+        let geotiff = crate::geotiff::GeoTiff::open(path, true)?;
+        ctx.log(&format!(
+            "已讀取 TIFF：{}，{}×{}",
+            path.file_name().unwrap().to_string_lossy(),
+            geotiff.width,
+            geotiff.height
+        ));
     }
     let sizes: HashMap<String, u64> = paths
         .iter()

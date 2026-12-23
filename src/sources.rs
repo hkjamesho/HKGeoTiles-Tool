@@ -779,6 +779,8 @@ fn plan_dop(c: &Config, ctx: Option<&Ctx>) -> Result<Vec<Group>> {
             .into_iter()
             .map(|(sheet, url)| dop_entry(y, sheet, url, &by_name))
             .collect();
+        g.clip = true;
+        g.note = "逐幅按索引邊界處理，移除 GeoTIFF 重疊邊框。".into();
         out.push(g);
     }
     if out.is_empty() {

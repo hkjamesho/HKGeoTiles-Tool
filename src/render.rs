@@ -217,6 +217,10 @@ struct BuildState {
     progressive_sources: Vec<PathBuf>,
     #[serde(default, rename = "progressiveBounds")]
     progressive_bounds: Option<Bounds>,
+    #[serde(default, rename = "progressiveSignature")]
+    progressive_signature: String,
+    #[serde(default, rename = "progressiveSourceSignatures")]
+    progressive_source_signatures: Vec<String>,
 }
 
 pub struct BuildResult {
@@ -896,6 +900,27 @@ fn downsample(children: [Option<RgbaImage>; 4], terrain: bool) -> Option<RgbaIma
     out.pixels().any(|p| p[3] > 0).then_some(out)
 }
 
+fn progressive_signature(opts: &RenderOpts, zmax: u8) -> String {
+    let mut h = Sha256::new();
+    h.update(format!(
+        "{:?}|{:?}|{}|{zmax}|{:?}\n",
+        opts.format, opts.resampling, opts.sharpen, opts.max_candidates,
+    ));
+    hex::encode(h.finalize())
+}
+
+fn progressive_source_signature(source: &Source) -> String {
+    let mut h = Sha256::new();
+    h.update(format!(
+        "{}|{:?}|{:?}|{:?}\n",
+        source.border_px,
+        serde_json::to_string(&source.footprint).unwrap_or_default(),
+        serde_json::to_string(&source.cutline).unwrap_or_default(),
+        source.elevation,
+    ));
+    hex::encode(h.finalize())
+}
+
 pub fn signature(sources: &[Source], opts: &RenderOpts, zmin: u8, zmax: u8) -> String {
     let mut h = Sha256::new();
     for s in sources {
@@ -934,25 +959,44 @@ pub fn append_xyz_source(
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
-    if state.progressive_sources.contains(&source.path) {
-        ctx.log(&format!("已接續轉磚：{}（Z{zmax}）", source.label));
-        return Ok(());
-    }
-    if !state.signature.is_empty() {
+    let settings = progressive_signature(opts, zmax);
+    let source_settings = progressive_source_signature(source);
+    let existing = state
+        .progressive_sources
+        .iter()
+        .position(|path| path == &source.path);
+    let source_changed = existing.is_some_and(|index| {
+        state
+            .progressive_source_signatures
+            .get(index)
+            .is_none_or(|signature| signature != &source_settings)
+    });
+    if (!state.progressive_signature.is_empty() && state.progressive_signature != settings)
+        || !state.signature.is_empty()
+        || source_changed
+    {
+        ctx.log("轉磚設定已改變：清除舊的 staged XYZ，重新處理目前圖幅。");
         state = BuildState::default();
         for z in 0..=22u8 {
             let _ = std::fs::remove_dir_all(xyz.join(z.to_string()));
         }
     }
-    let bounds = source.merc_bounds()?;
+    if state.progressive_sources.contains(&source.path) {
+        ctx.log(&format!("已接續轉磚：{}（Z{zmax}）", source.label));
+        return Ok(());
+    }
+    state.progressive_signature = settings;
+    let bounds = source.merc_bounds().with_context(|| source.label.clone())?;
     if bounds[0] >= bounds[2] || bounds[1] >= bounds[3] {
         state.progressive_sources.push(source.path.clone());
+        state.progressive_source_signatures.push(source_settings);
         std::fs::write(&state_path, serde_json::to_vec_pretty(&state)?)?;
         return Ok(());
     }
     state.progressive_bounds = Some(geo::union(state.progressive_bounds, &bounds));
     let Some((x0, y0, x1, y1)) = geo::tile_range(zmax, &bounds) else {
         state.progressive_sources.push(source.path.clone());
+        state.progressive_source_signatures.push(source_settings);
         std::fs::write(&state_path, serde_json::to_vec_pretty(&state)?)?;
         return Ok(());
     };
@@ -1015,6 +1059,9 @@ pub fn append_xyz_source(
     }
     source.release_resources();
     state.progressive_sources.push(source.path.clone());
+    state
+        .progressive_source_signatures
+        .push(progressive_source_signature(source));
     std::fs::write(&state_path, serde_json::to_vec_pretty(&state)?)?;
     Ok(())
 }
@@ -1040,7 +1087,13 @@ pub fn build_xyz(
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default();
-    let progressive_complete = state.progressive_sources == source_paths;
+    let progressive_complete = state.progressive_sources == source_paths
+        && progressive_signature(opts, zmax) == state.progressive_signature
+        && state.progressive_source_signatures
+            == sources
+                .iter()
+                .map(progressive_source_signature)
+                .collect::<Vec<_>>();
     let mut extent = if progressive_complete {
         state.progressive_bounds
     } else {
@@ -1083,6 +1136,8 @@ pub fn build_xyz(
                 completed_zooms: vec![],
                 progressive_sources: vec![],
                 progressive_bounds: None,
+                progressive_signature: String::new(),
+                progressive_source_signatures: vec![],
             };
             std::fs::write(&state_path, serde_json::to_vec_pretty(&state)?)?;
         }
@@ -1424,6 +1479,43 @@ mod tests {
         assert!(state.completed_zooms.contains(&16));
         assert_eq!(state.progressive_sources.len(), sources.len());
         assert!(state.progressive_bounds.is_some());
+    }
+
+    #[test]
+    fn progressive_settings_change_invalidates_staged_tiles() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = Source::new(synthetic(
+            dir.path(),
+            "settings.tif",
+            [30, 60, 90, 255],
+            [833000.0, 2.0, 0.0, 817000.0, 0.0, -2.0],
+            200,
+            200,
+        ));
+        let ctx = Ctx::detached();
+        let mut opts = RenderOpts {
+            zmin: 14,
+            zmax: 16,
+            format: TileFormat::Png,
+            resampling: Resampling::Auto,
+            sharpen: true,
+            workers: 2,
+            max_candidates: 1000,
+        };
+        let out = dir.path().join("settings-xyz");
+        append_xyz_source(&source, &out, &opts, 16, &ctx).unwrap();
+        assert!(!existing_tiles(&out, 16, TileFormat::Png).is_empty());
+
+        opts.sharpen = false;
+        append_xyz_source(&source, &out, &opts, 16, &ctx).unwrap();
+        let state: BuildState =
+            serde_json::from_slice(&std::fs::read(out.join("build-state.json")).unwrap()).unwrap();
+        assert_eq!(state.progressive_sources, vec![source.path.clone()]);
+        assert_eq!(
+            state.progressive_signature,
+            progressive_signature(&opts, 16)
+        );
+        assert_eq!(state.progressive_source_signatures.len(), 1);
     }
 
     #[test]
