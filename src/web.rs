@@ -1551,24 +1551,65 @@ fn wmts_capabilities(app: &App, base: &str) -> String {
                 .get("name")
                 .map(String::as_str)
                 .unwrap_or(id);
-            let formats = advertised_mimes(reader.format());
-            let format_xml = formats
-                .iter()
-                .map(|format| format!("<Format>{format}</Format>"))
-                .collect::<String>();
-            let resources = formats
-                .iter()
-                .map(|format| {
+            let format = tile_mime(reader.format());
+            let minzoom = reader
+                .metadata
+                .get("minzoom")
+                .and_then(|value| value.parse::<u8>().ok())
+                .unwrap_or(0)
+                .min(30);
+            let maxzoom = reader
+                .metadata
+                .get("maxzoom")
+                .and_then(|value| value.parse::<u8>().ok())
+                .unwrap_or(30)
+                .clamp(minzoom, 30);
+            let bounds_values = reader.metadata.get("bounds").and_then(|value| {
+                let values = value
+                    .split(',')
+                    .filter_map(|item| item.trim().parse::<f64>().ok())
+                    .collect::<Vec<_>>();
+                (values.len() == 4).then_some(values)
+            });
+            let limits = bounds_values
+                .as_ref()
+                .map(|values| {
+                    let (west, south) = geo::lonlat_to_merc(values[0], values[1]);
+                    let (east, north) = geo::lonlat_to_merc(values[2], values[3]);
+                    let extent = [west, south, east, north];
+                    (minzoom..=maxzoom)
+                        .filter_map(|zoom| {
+                            let (min_col, min_row, max_col, max_row) =
+                                geo::tile_range(zoom, &extent)?;
+                            Some(format!(
+                                "<TileMatrixLimits><TileMatrix>{zoom}</TileMatrix><MinTileRow>{min_row}</MinTileRow><MaxTileRow>{max_row}</MaxTileRow><MinTileCol>{min_col}</MinTileCol><MaxTileCol>{max_col}</MaxTileCol></TileMatrixLimits>"
+                            ))
+                        })
+                        .collect::<String>()
+                })
+                .unwrap_or_else(|| {
+                    (minzoom..=maxzoom)
+                        .map(|zoom| {
+                            let max = (1u64 << zoom) - 1;
+                            format!(
+                                "<TileMatrixLimits><TileMatrix>{zoom}</TileMatrix><MinTileRow>0</MinTileRow><MaxTileRow>{max}</MaxTileRow><MinTileCol>0</MinTileCol><MaxTileCol>{max}</MaxTileCol></TileMatrixLimits>"
+                            )
+                        })
+                        .collect::<String>()
+                });
+            let bounds = bounds_values
+                .map(|values| {
                     format!(
-                        "<ResourceURL format=\"{format}\" resourceType=\"tile\" template=\"{base}?SERVICE=WMTS&amp;REQUEST=GetTile&amp;VERSION=1.0.0&amp;LAYER={}&amp;STYLE=default&amp;TILEMATRIXSET=GoogleMapsCompatible&amp;TILEMATRIX={{TileMatrix}}&amp;TILEROW={{TileRow}}&amp;TILECOL={{TileCol}}&amp;FORMAT={format}\"/>",
-                        xml_escape(id)
+                        "<ows:WGS84BoundingBox crs=\"urn:ogc:def:crs:OGC:2:84\"><ows:LowerCorner>{} {}</ows:LowerCorner><ows:UpperCorner>{} {}</ows:UpperCorner></ows:WGS84BoundingBox>",
+                        values[0], values[1], values[2], values[3]
                     )
                 })
-                .collect::<String>();
+                .unwrap_or_default();
             format!(
-                "<Layer><ows:Title>{}</ows:Title><ows:Identifier>{}</ows:Identifier><Style isDefault=\"true\"><ows:Identifier>default</ows:Identifier></Style>{format_xml}<TileMatrixSetLink><TileMatrixSet>GoogleMapsCompatible</TileMatrixSet></TileMatrixSetLink>{resources}</Layer>",
+                "<Layer><ows:Title>{}</ows:Title><ows:Identifier>{}</ows:Identifier>{bounds}<Style isDefault=\"true\"><ows:Identifier>default</ows:Identifier></Style><Format>{format}</Format><TileMatrixSetLink><TileMatrixSet>GoogleMapsCompatible</TileMatrixSet><TileMatrixSetLimits>{limits}</TileMatrixSetLimits></TileMatrixSetLink><ResourceURL format=\"{format}\" resourceType=\"tile\" template=\"{base}?SERVICE=WMTS&amp;REQUEST=GetTile&amp;VERSION=1.0.0&amp;LAYER={id}&amp;STYLE=default&amp;TILEMATRIXSET=GoogleMapsCompatible&amp;TILEMATRIX={{TileMatrix}}&amp;TILEROW={{TileRow}}&amp;TILECOL={{TileCol}}&amp;FORMAT={format}\"/></Layer>",
                 xml_escape(name),
-                xml_escape(id)
+                xml_escape(id),
+                id = xml_escape(id),
             )
         })
         .collect::<String>();
@@ -1632,7 +1673,7 @@ async fn wmts(
     let (Some(z), Some(x), Some(tms_y)) = parsed else {
         return (StatusCode::BAD_REQUEST, "invalid tile matrix coordinates").into_response();
     };
-    let y = (1u32 << z.min(31)) - 1 - tms_y;
+    let y = tms_y;
     let requested = match query_value(&query, "FORMAT") {
         Some(value) => match parse_requested_format(value) {
             Ok(format) => Some(format),
@@ -2381,6 +2422,12 @@ mod tests {
         let listed = String::from_utf8_lossy(&listed);
         assert!(listed.contains(&id));
         assert!(listed.contains("<Format>image/png</Format>"));
+        assert!(!listed.contains("<Format>image/jpeg</Format>"));
+        assert!(
+            listed
+                .contains("<TileMatrixLimits><TileMatrix>0</TileMatrix><MinTileRow>0</MinTileRow>")
+        );
+        assert!(listed.contains("<ows:WGS84BoundingBox"));
 
         std::fs::remove_file(&path).unwrap();
         let removed = wmts(
@@ -2472,7 +2519,7 @@ mod tests {
                 ("TILEMATRIXSET".into(), "GoogleMapsCompatible".into()),
                 ("TILEMATRIX".into(), "1".into()),
                 ("TILEROW".into(), "1".into()),
-                ("TILECOL".into(), "1".into()),
+                ("TILECOL".into(), "0".into()),
             ])),
             HeaderMap::new(),
         )
@@ -2623,6 +2670,71 @@ mod tests {
         let mut restored = Vec::new();
         decoder.read_to_end(&mut restored).unwrap();
         assert_eq!(restored, original);
+    }
+
+    #[tokio::test]
+    async fn wmts_preserves_google_maps_tile_row_direction() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("rows.mbtiles");
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch(
+            "CREATE TABLE metadata (name TEXT PRIMARY KEY, value TEXT);
+             CREATE TABLE tiles (zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB);
+             INSERT INTO metadata VALUES ('name', 'Rows');
+             INSERT INTO metadata VALUES ('format', 'png');
+             INSERT INTO metadata VALUES ('minzoom', '1');
+             INSERT INTO metadata VALUES ('maxzoom', '1');",
+        )
+        .unwrap();
+        for (tms_row, color) in [(0, [255, 0, 0, 255]), (1, [0, 0, 255, 255])] {
+            let mut cursor = std::io::Cursor::new(Vec::new());
+            DynamicImage::ImageRgba8(RgbaImage::from_pixel(256, 256, image::Rgba(color)))
+                .write_to(&mut cursor, ImageFormat::Png)
+                .unwrap();
+            db.execute(
+                "INSERT INTO tiles VALUES (1, 0, ?1, ?2)",
+                rusqlite::params![tms_row, cursor.into_inner()],
+            )
+            .unwrap();
+        }
+        drop(db);
+        let (app, id) = {
+            let app = Arc::new(App {
+                jobs: Jobs::default(),
+                token: new_token(),
+                lan: true,
+                port: 8765,
+                tiles: Mutex::default(),
+                tile_cache: Mutex::default(),
+                admin_hash: None,
+                admin_fold_hash: None,
+                sessions: Mutex::default(),
+                work_dir: temp.path().to_path_buf(),
+            });
+            let output = register(&app, &path).unwrap();
+            (app, output["id"].as_str().unwrap().to_string())
+        };
+        let response = wmts(
+            State(app),
+            Query(HashMap::from([
+                ("SERVICE".into(), "WMTS".into()),
+                ("REQUEST".into(), "GetTile".into()),
+                ("LAYER".into(), id),
+                ("TILEMATRIXSET".into(), "GoogleMapsCompatible".into()),
+                ("TILEMATRIX".into(), "1".into()),
+                ("TILEROW".into(), "0".into()),
+                ("TILECOL".into(), "0".into()),
+                ("FORMAT".into(), "image/png".into()),
+            ])),
+            HeaderMap::new(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let pixel = image::load_from_memory(&bytes).unwrap().to_rgba8();
+        assert_eq!(pixel.get_pixel(0, 0).0, [0, 0, 255, 255]);
     }
 
     #[tokio::test]
