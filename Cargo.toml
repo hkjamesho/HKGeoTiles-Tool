@@ -1,6 +1,6 @@
 [package]
 name = "hkgeotiles-tool"
-version = "5.3.5"
+version = "5.3.6"
 edition = "2024"
 description = "HK Geotiles Tool — standalone Rust tile builder for Hong Kong LandsD / CSDI map sources"
 license = "MIT"
@@ -17,6 +17,7 @@ axum = "0.8"
 base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
 flate2 = "1"
+futures-util = "0.3"
 hex = "0.4"
 image = { version = "0.25", default-features = false, features = ["png", "webp", "jpeg"] }
 mime_guess = "2"
@@ -32,6 +33,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+tar = "0.4"
 thiserror = "2"
 tiff = "0.11"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "fs", "io-util"] }

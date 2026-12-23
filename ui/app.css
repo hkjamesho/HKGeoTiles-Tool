@@ -95,6 +95,9 @@ summary { cursor: pointer; padding: 8px 0; font-weight: 600; }
 .login-dialog form { padding: 20px; }
 .login-dialog h2 { font-size: 20px; margin: 0; }
 .login-error { color: var(--danger); font-size: 13px; }
+.file-upload { margin: 0 0 16px; }
+.file-upload[aria-busy="true"] { opacity: .72; }
+#upload-status { min-height: 20px; overflow-wrap: anywhere; }
 .file-manager { margin: 0 0 16px; }
 .manage-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 16px; }
 .manage-head h3 { margin: 0; }

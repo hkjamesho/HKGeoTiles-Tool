@@ -9,12 +9,13 @@ use crate::{crop, quality};
 use anyhow::{Context, Result, anyhow, bail};
 use async_compression::tokio::bufread::GzipEncoder;
 use axum::body::Body;
-use axum::extract::{Path as AxPath, Query, Request, State};
+use axum::extract::{DefaultBodyLimit, Path as AxPath, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use futures_util::StreamExt;
 use image::{DynamicImage, ImageFormat, RgbaImage, imageops};
 use parking_lot::Mutex;
 use rust_embed::RustEmbed;
@@ -26,6 +27,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tokio::io::AsyncWriteExt;
 
 #[derive(RustEmbed)]
 #[folder = "ui/"]
@@ -88,6 +90,7 @@ pub struct App {
 
 type St = State<Arc<App>>;
 
+#[derive(Debug)]
 pub struct ApiError(anyhow::Error);
 
 impl<E: Into<anyhow::Error>> From<E> for ApiError {
@@ -185,6 +188,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/manage/restore", post(manage_restore))
         .route("/api/manage/purge", post(manage_purge))
         .route("/api/manage/empty-trash", post(manage_empty_trash))
+        .route("/api/upload/mbtiles", post(upload_mbtiles))
+        .route("/api/upload/gzip", post(upload_gzip))
         .route("/api/open", post(open_path))
         .route("/api/crop/preview", post(crop_preview))
         .route("/api/crop/suggest", post(crop_suggest))
@@ -198,6 +203,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/geoserver/wms", get(wms))
         .route("/wfs", get(wfs))
         .route("/geoserver/ows", get(ows))
+        .layer(DefaultBodyLimit::disable())
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)
 }
@@ -1436,6 +1442,216 @@ async fn manage_empty_trash(Json(b): Json<PathBody>) -> ApiResult {
     Ok(Json(json!({"ok": true, "removed": removed})))
 }
 
+const MAX_UPLOAD_BYTES: u64 = 32 * 1024 * 1024 * 1024;
+const MAX_GZIP_EXTRACT_BYTES: u64 = 64 * 1024 * 1024 * 1024;
+
+#[derive(Deserialize)]
+struct UploadQuery {
+    name: String,
+}
+
+fn upload_name(name: &str) -> Result<String> {
+    let name = name.trim();
+    if name.is_empty()
+        || name.starts_with('.')
+        || name.contains(['/', '\\', '\0'])
+        || Path::new(name).file_name().and_then(|item| item.to_str()) != Some(name)
+    {
+        bail!("上傳檔名無效");
+    }
+    Ok(name.to_string())
+}
+
+async fn save_upload(body: Body, path: &Path, content_length: Option<usize>) -> Result<u64> {
+    if content_length.is_some_and(|length| length as u64 > MAX_UPLOAD_BYTES) {
+        bail!("上傳檔案超過 32 GiB 上限");
+    }
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent).await?;
+    }
+    let mut file = tokio::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(path)
+        .await
+        .with_context(|| format!("無法建立上傳檔案：{}", path.display()))?;
+    let mut stream = body.into_data_stream();
+    let mut total = 0u64;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk?;
+        total = total.saturating_add(chunk.len() as u64);
+        if total > MAX_UPLOAD_BYTES {
+            let _ = file.shutdown().await;
+            drop(file);
+            let _ = tokio::fs::remove_file(path).await;
+            bail!("上傳檔案超過 32 GiB 上限");
+        }
+        file.write_all(&chunk).await?;
+    }
+    file.flush().await?;
+    file.sync_all().await?;
+    Ok(total)
+}
+
+fn gzip_destination(name: &str) -> (String, String, bool) {
+    let decoded = name
+        .strip_suffix(".gz")
+        .or_else(|| name.strip_suffix(".GZ"))
+        .unwrap_or(name);
+    let is_tar = decoded.to_ascii_lowercase().ends_with(".tar");
+    let payload = if is_tar {
+        decoded
+            .strip_suffix(".tar")
+            .or_else(|| decoded.strip_suffix(".TAR"))
+            .unwrap_or(decoded)
+    } else {
+        decoded
+    };
+    let folder = payload
+        .strip_suffix(".mbtiles")
+        .or_else(|| payload.strip_suffix(".MBTILES"))
+        .unwrap_or(payload)
+        .to_string();
+    (folder, payload.to_string(), is_tar)
+}
+
+async fn upload_mbtiles(
+    State(app): St,
+    Query(query): Query<UploadQuery>,
+    headers: HeaderMap,
+    body: Body,
+) -> ApiResult {
+    let name = upload_name(&query.name)?;
+    if !name.to_ascii_lowercase().ends_with(".mbtiles") {
+        return Err(anyhow!("只接受 .mbtiles 檔案").into());
+    }
+    let publish = app.work_dir.join("publish");
+    let target = publish.join(&name);
+    if target.exists() {
+        return Err(anyhow!("publish 已有同名檔案：{name}").into());
+    }
+    let partial = publish.join(format!(
+        "{}-upload-{}.mbtiles",
+        name.trim_end_matches(".mbtiles")
+            .trim_end_matches(".MBTILES"),
+        new_token()
+    ));
+    let length = headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<usize>().ok());
+    let size = save_upload(body, &partial, length).await?;
+    let cleanup_partial = partial.clone();
+    let cleanup_target = target.clone();
+    let result = blocking(move || {
+        sources::verify_published_mbtiles(&partial)?;
+        std::fs::hard_link(&partial, &target)
+            .with_context(|| format!("publish 已有同名檔案：{name}"))?;
+        std::fs::remove_file(&partial)?;
+        let output = register(&app, &target)?;
+        Ok(json!({"ok": true, "path": target.display().to_string(), "size": size, "output": output}))
+    })
+    .await;
+    if result.is_err() {
+        let _ = tokio::fs::remove_file(&cleanup_partial).await;
+        let _ = tokio::fs::remove_file(&cleanup_target).await;
+    }
+    Ok(Json(result?))
+}
+
+async fn upload_gzip(
+    State(app): St,
+    Query(query): Query<UploadQuery>,
+    headers: HeaderMap,
+    body: Body,
+) -> ApiResult {
+    let name = upload_name(&query.name)?;
+    if !name.to_ascii_lowercase().ends_with(".gz") {
+        return Err(anyhow!("只接受 .gz 壓縮檔").into());
+    }
+    let (folder, decoded_name, is_tar) = gzip_destination(&name);
+    if folder.is_empty() || decoded_name.is_empty() {
+        return Err(anyhow!("GZIP 檔名無效").into());
+    }
+    let local = app
+        .work_dir
+        .parent()
+        .unwrap_or_else(|| Path::new("/private"))
+        .join("local");
+    let target_dir = local.join(&folder);
+    if target_dir.exists() {
+        return Err(anyhow!("/private/local 已有同名資料夾：{folder}").into());
+    }
+    let upload_dir = local.join(format!(".{folder}.upload-{}", new_token()));
+    let compressed = upload_dir.join(&name);
+    let length = headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<usize>().ok());
+    let compressed_size = save_upload(body, &compressed, length).await?;
+    let cleanup_upload_dir = upload_dir.clone();
+    let result = blocking(move || {
+        use std::io::Read;
+        let input = std::fs::File::open(&compressed)?;
+        let mut decoder = flate2::read::GzDecoder::new(input);
+        let decoded_path = upload_dir.join(if is_tar {
+            ".payload.tar"
+        } else {
+            decoded_name.as_str()
+        });
+        let mut writer = std::fs::File::create(&decoded_path)?;
+        let mut limited = decoder
+            .by_ref()
+            .take(MAX_GZIP_EXTRACT_BYTES.saturating_add(1));
+        let size = std::io::copy(&mut limited, &mut writer)?;
+        writer.sync_all()?;
+        if size > MAX_GZIP_EXTRACT_BYTES {
+            bail!("解壓內容超過 64 GiB 上限");
+        }
+        if is_tar {
+            drop(writer);
+            let mut archive = tar::Archive::new(std::fs::File::open(&decoded_path)?);
+            for entry in archive.entries()? {
+                let mut entry = entry?;
+                let entry_type = entry.header().entry_type();
+                if !entry_type.is_file() && !entry_type.is_dir() {
+                    bail!("TAR 只允許一般檔案和資料夾");
+                }
+                let path = entry.path()?;
+                if path.is_absolute()
+                    || path.components().any(|component| {
+                        matches!(
+                            component,
+                            std::path::Component::ParentDir
+                                | std::path::Component::RootDir
+                                | std::path::Component::Prefix(_)
+                        )
+                    })
+                {
+                    bail!("TAR 包含不安全路徑：{}", path.display());
+                }
+                entry.unpack_in(&upload_dir)?;
+            }
+            std::fs::remove_file(&decoded_path)?;
+        }
+        std::fs::remove_file(&compressed)?;
+        std::fs::rename(&upload_dir, &target_dir)?;
+        Ok(json!({
+            "ok": true,
+            "folder": target_dir.display().to_string(),
+            "file": if is_tar { Value::Null } else { json!(target_dir.join(decoded_name).display().to_string()) },
+            "archive": is_tar,
+            "compressed_size": compressed_size,
+            "size": size
+        }))
+    })
+    .await;
+    if result.is_err() {
+        let _ = tokio::fs::remove_dir_all(&cleanup_upload_dir).await;
+    }
+    Ok(Json(result?))
+}
+
 async fn open_path(Json(b): Json<PathBody>) -> ApiResult {
     let p = sources::expand(&b.path);
     let target = if p.exists() && p.is_file() {
@@ -2397,6 +2613,121 @@ mod tests {
 
     fn test_app(path: &Path) -> (Arc<App>, String) {
         test_app_with_format(path, ImageFormat::Png)
+    }
+
+    #[tokio::test]
+    async fn uploads_mbtiles_to_publish_and_extracts_gzip_to_local() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("source.mbtiles");
+        let (_source_app, _) = test_app(&source);
+        let app = Arc::new(App {
+            jobs: Jobs::default(),
+            token: new_token(),
+            lan: true,
+            port: 8765,
+            tiles: Mutex::default(),
+            tile_cache: Mutex::default(),
+            admin_hash: None,
+            admin_fold_hash: None,
+            sessions: Mutex::default(),
+            work_dir: temp.path().join("HK-Geotiles-Output"),
+        });
+
+        let bytes = std::fs::read(&source).unwrap();
+        let Json(uploaded) = upload_mbtiles(
+            State(app.clone()),
+            Query(UploadQuery {
+                name: "Published Map.mbtiles".into(),
+            }),
+            HeaderMap::new(),
+            Body::from(bytes.clone()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(uploaded["size"], bytes.len());
+        let published = temp
+            .path()
+            .join("HK-Geotiles-Output/publish/Published Map.mbtiles");
+        assert!(published.is_file());
+        assert!(sources::verify_published_mbtiles(&published).is_ok());
+        assert!(
+            app.tiles
+                .lock()
+                .contains_key(uploaded["output"]["id"].as_str().unwrap())
+        );
+
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        use std::io::Write;
+        encoder.write_all(b"decompressed local data").unwrap();
+        let compressed = encoder.finish().unwrap();
+        let Json(extracted) = upload_gzip(
+            State(app),
+            Query(UploadQuery {
+                name: "cache.mbtiles.gz".into(),
+            }),
+            HeaderMap::new(),
+            Body::from(compressed),
+        )
+        .await
+        .unwrap();
+        let extracted_file = temp.path().join("local/cache/cache.mbtiles");
+        assert_eq!(
+            std::fs::read(&extracted_file).unwrap(),
+            b"decompressed local data"
+        );
+        assert_eq!(
+            extracted["file"].as_str().unwrap(),
+            extracted_file.display().to_string()
+        );
+    }
+
+    #[tokio::test]
+    async fn uploads_and_extracts_tar_gzip_into_local_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let app = Arc::new(App {
+            jobs: Jobs::default(),
+            token: new_token(),
+            lan: true,
+            port: 8765,
+            tiles: Mutex::default(),
+            tile_cache: Mutex::default(),
+            admin_hash: None,
+            admin_fold_hash: None,
+            sessions: Mutex::default(),
+            work_dir: temp.path().join("HK-Geotiles-Output"),
+        });
+        let mut tar_bytes = Vec::new();
+        {
+            let mut archive = tar::Builder::new(&mut tar_bytes);
+            let data = b"nested archive content";
+            let mut header = tar::Header::new_gnu();
+            header.set_size(data.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            archive
+                .append_data(&mut header, "nested/example.txt", &data[..])
+                .unwrap();
+            archive.finish().unwrap();
+        }
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        use std::io::Write;
+        encoder.write_all(&tar_bytes).unwrap();
+        let Json(uploaded) = upload_gzip(
+            State(app),
+            Query(UploadQuery {
+                name: "bundle.tar.gz".into(),
+            }),
+            HeaderMap::new(),
+            Body::from(encoder.finish().unwrap()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(uploaded["archive"], true);
+        assert_eq!(
+            std::fs::read(temp.path().join("local/bundle/nested/example.txt")).unwrap(),
+            b"nested archive content"
+        );
+        assert!(uploaded["file"].is_null());
     }
 
     #[tokio::test]
