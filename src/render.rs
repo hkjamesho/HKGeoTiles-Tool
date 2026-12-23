@@ -194,6 +194,8 @@ struct BuildState {
     signature: String,
     #[serde(rename = "completedZooms")]
     completed_zooms: Vec<u8>,
+    #[serde(default, rename = "progressiveSources")]
+    progressive_sources: Vec<PathBuf>,
 }
 
 pub struct BuildResult {
@@ -895,6 +897,108 @@ pub fn signature(sources: &[Source], opts: &RenderOpts, zmin: u8, zmax: u8) -> S
     hex::encode(h.finalize())
 }
 
+/// Render one downloaded source into a staging XYZ base zoom. A later completed
+/// build promotes the complete progressive pyramid without rendering the same
+/// high-zoom tiles again.
+pub fn append_xyz_source(
+    source: &Source,
+    xyz: &Path,
+    opts: &RenderOpts,
+    zmax: u8,
+    ctx: &Ctx,
+) -> Result<()> {
+    std::fs::create_dir_all(xyz)?;
+    let state_path = xyz.join("build-state.json");
+    let mut state: BuildState = std::fs::read(&state_path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    if state.progressive_sources.contains(&source.path) {
+        ctx.log(&format!("已接續轉磚：{}（Z{zmax}）", source.label));
+        return Ok(());
+    }
+    if !state.signature.is_empty() {
+        state = BuildState::default();
+        for z in 0..=22u8 {
+            let _ = std::fs::remove_dir_all(xyz.join(z.to_string()));
+        }
+    }
+    let bounds = source.merc_bounds()?;
+    if bounds[0] >= bounds[2] || bounds[1] >= bounds[3] {
+        state.progressive_sources.push(source.path.clone());
+        std::fs::write(&state_path, serde_json::to_vec_pretty(&state)?)?;
+        return Ok(());
+    }
+    let Some((x0, y0, x1, y1)) = geo::tile_range(zmax, &bounds) else {
+        state.progressive_sources.push(source.path.clone());
+        std::fs::write(&state_path, serde_json::to_vec_pretty(&state)?)?;
+        return Ok(());
+    };
+    let coords: Vec<(u32, u32)> = (y0..=y1)
+        .flat_map(|y| (x0..=x1).map(move |x| (x, y)))
+        .collect();
+    let total = coords.len() as u64;
+    if total > opts.max_candidates {
+        bail!(
+            "Z{zmax} 圖幅／圖磚交集 {total} 超過上限 {}；請縮小範圍或降低最大 Zoom",
+            opts.max_candidates
+        );
+    }
+    ctx.log(&format!(
+        "下載完成後立即轉磚 Z{zmax}：{}（{total} 個候選圖磚）",
+        source.label
+    ));
+    let workers = worker_count(opts.workers);
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(workers)
+        .build()?;
+    let done = AtomicU64::new(0);
+    let format = opts.format;
+    let results: Vec<Result<()>> = pool.install(|| {
+        coords
+            .par_iter()
+            .map(|&(x, y)| {
+                ctx.check()?;
+                let path = tile_path(xyz, zmax, x, y, format);
+                let base = if path.is_file() {
+                    Some(
+                        image::open(&path)
+                            .with_context(|| format!("無法讀取圖磚 {}", path.display()))?
+                            .to_rgba8(),
+                    )
+                } else {
+                    None
+                };
+                if let Some(image) = render_tile_composite(
+                    &[source],
+                    zmax,
+                    x,
+                    y,
+                    opts.resampling,
+                    opts.sharpen,
+                    base,
+                )? {
+                    write_atomic(&path, &encode(&image, format)?)?;
+                }
+                let completed = done.fetch_add(1, Ordering::Relaxed) + 1;
+                if completed % 250 == 0 || completed == total {
+                    ctx.progress(completed, total);
+                }
+                Ok(())
+            })
+            .collect()
+    });
+    for result in results {
+        result?;
+    }
+    if let Some(tiff) = source.tiff.get() {
+        tiff.release_resources();
+    }
+    state.progressive_sources.push(source.path.clone());
+    std::fs::write(&state_path, serde_json::to_vec_pretty(&state)?)?;
+    Ok(())
+}
+
 /// Render z = `zmax` one GeoTIFF at a time, then build `zmin..zmax-1` by 2×2 reduction.
 /// Resumable only after a complete base zoom; this scheduler cannot safely mix old partial tiles.
 pub fn build_xyz(
@@ -924,23 +1028,37 @@ pub fn build_xyz(
     }
     std::fs::create_dir_all(xyz)?;
     let sig = signature(sources, opts, zmin, zmax);
+    let source_paths = sources
+        .iter()
+        .map(|source| source.path.clone())
+        .collect::<Vec<_>>();
     let state_path = xyz.join("build-state.json");
     let mut state: BuildState = std::fs::read(&state_path)
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default();
     if state.signature != sig {
-        if !state.signature.is_empty() {
-            ctx.log("設定或圖源已改變：清除舊的 XYZ 再重新渲染。");
-            for z in 0..=22u8 {
-                let _ = std::fs::remove_dir_all(xyz.join(z.to_string()));
+        let progressive_complete = state.progressive_sources == source_paths;
+        if progressive_complete {
+            state.signature = sig;
+            if !state.completed_zooms.contains(&zmax) {
+                state.completed_zooms.push(zmax);
             }
+            std::fs::write(&state_path, serde_json::to_vec_pretty(&state)?)?;
+        } else {
+            if !state.signature.is_empty() || !state.progressive_sources.is_empty() {
+                ctx.log("設定或圖源已改變：清除舊的 XYZ 再重新渲染。");
+                for z in 0..=22u8 {
+                    let _ = std::fs::remove_dir_all(xyz.join(z.to_string()));
+                }
+            }
+            state = BuildState {
+                signature: sig,
+                completed_zooms: vec![],
+                progressive_sources: vec![],
+            };
+            std::fs::write(&state_path, serde_json::to_vec_pretty(&state)?)?;
         }
-        state = BuildState {
-            signature: sig,
-            completed_zooms: vec![],
-        };
-        std::fs::write(&state_path, serde_json::to_vec_pretty(&state)?)?;
     }
     let workers = worker_count(opts.workers);
     let pool = rayon::ThreadPoolBuilder::new()
@@ -1233,6 +1351,51 @@ mod tests {
         let r2 = build_xyz(&sources, &out, &opts, 14, 16, &ctx).unwrap();
         assert_eq!(r.tiles, r2.tiles);
         assert!(out.join("metadata.json").exists());
+    }
+
+    #[test]
+    fn progressive_sources_are_reused_by_the_final_build() {
+        let dir = tempfile::tempdir().unwrap();
+        let red = synthetic(
+            dir.path(),
+            "progress-red.tif",
+            [255, 0, 0, 255],
+            [833000.0, 2.0, 0.0, 817000.0, 0.0, -2.0],
+            200,
+            200,
+        );
+        let blue = synthetic(
+            dir.path(),
+            "progress-blue.tif",
+            [0, 0, 255, 255],
+            [833200.0, 2.0, 0.0, 817000.0, 0.0, -2.0],
+            200,
+            200,
+        );
+        let sources = vec![Source::new(red), Source::new(blue)];
+        let ctx = Ctx::detached();
+        let opts = RenderOpts {
+            zmin: 14,
+            zmax: 16,
+            format: TileFormat::Png,
+            resampling: Resampling::Auto,
+            sharpen: true,
+            workers: 2,
+            max_candidates: 1000,
+        };
+        let out = dir.path().join("progressive-xyz");
+        append_xyz_source(&sources[0], &out, &opts, 16, &ctx).unwrap();
+        append_xyz_source(&sources[1], &out, &opts, 16, &ctx).unwrap();
+        assert!(out.join("16").is_dir());
+        assert!(!out.join("metadata.json").exists());
+
+        let result = build_xyz(&sources, &out, &opts, 14, 16, &ctx).unwrap();
+        assert!(result.tiles >= 3);
+        assert!(out.join("metadata.json").exists());
+        let state: BuildState =
+            serde_json::from_slice(&std::fs::read(out.join("build-state.json")).unwrap()).unwrap();
+        assert!(state.completed_zooms.contains(&16));
+        assert_eq!(state.progressive_sources.len(), sources.len());
     }
 
     #[test]

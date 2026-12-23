@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, mpsc};
 
 #[derive(Embed)]
 #[folder = "assets/indexes/"]
@@ -2595,6 +2595,177 @@ fn cleanup_finished_processes(dirs: &[PathBuf], ctx: &Ctx) -> Result<()> {
     Ok(())
 }
 
+fn progressive_id(g: &Group, path: Option<&Path>) -> String {
+    if !g.per_file {
+        return "merged".into();
+    }
+    let key = path
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|| "unknown".into());
+    format!(
+        "layer-{}",
+        &hex::encode(Sha256::digest(key.as_bytes()))[..16]
+    )
+}
+
+fn progressive_xyz(_c: &Config, g: &Group, path: Option<&Path>, a: u8, b: u8) -> PathBuf {
+    g.cache
+        .join(".tile-pipeline")
+        .join(&g.key)
+        .join(progressive_id(g, path))
+        .join(format!("Z{a}-Z{b}"))
+        .join("xyz")
+}
+
+fn stage_download(
+    c: &Config,
+    g: &Group,
+    entry: &Entry,
+    paths: &[PathBuf],
+    cutlines: &[(String, Option<String>, Option<String>, Footprint)],
+    ctx: &Ctx,
+) -> Result<()> {
+    if !c.rendering() {
+        return Ok(());
+    }
+    let opts = c.render_opts();
+    let sources = sources_for(c, g, &[(entry.clone(), paths.to_vec())], cutlines)?;
+    for source in &sources {
+        for (a, b) in zoom_batches(c)? {
+            ctx.check()?;
+            let xyz = progressive_xyz(c, g, g.per_file.then_some(source.path()), a, b);
+            render::append_xyz_source(source, &xyz, &opts, b, ctx)?;
+        }
+    }
+    Ok(())
+}
+
+fn promote_progressive_xyz(
+    c: &Config,
+    g: &Group,
+    path: Option<&Path>,
+    out_base: &Path,
+    ctx: &Ctx,
+) -> Result<()> {
+    for (a, b) in zoom_batches(c)? {
+        let staged = progressive_xyz(c, g, path, a, b);
+        if !staged.exists() {
+            continue;
+        }
+        let target = batch_dir(c, &quality_dir(c, out_base), a, b).join("xyz");
+        ctx.log(&format!(
+            "接續已下載並轉好的 Z{b} 圖磚：{}",
+            staged.display()
+        ));
+        if target.exists() {
+            std::fs::remove_dir_all(&target)?;
+        }
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::rename(&staged, &target).with_context(|| {
+            format!(
+                "無法接續圖磚管線 {} → {}",
+                staged.display(),
+                target.display()
+            )
+        })?;
+    }
+    Ok(())
+}
+
+fn stage_download_event(
+    c: &Config,
+    g: &Group,
+    event: net::DownloadProgress,
+    by_id: &HashMap<&str, &Entry>,
+    cutlines: &[(String, Option<String>, Option<String>, Footprint)],
+    ctx: &Ctx,
+) -> Result<()> {
+    let net::DownloadProgress::Complete(item, paths) = event else {
+        return Ok(());
+    };
+    let entry = by_id
+        .get(item.id.as_str())
+        .copied()
+        .ok_or_else(|| anyhow!("下載結果沒有對應圖幅：{}", item.id))?;
+    if g.per_file {
+        for path in &paths {
+            stage_download(c, g, entry, std::slice::from_ref(path), cutlines, ctx)?;
+        }
+    } else {
+        stage_download(c, g, entry, &paths, cutlines, ctx)?;
+    }
+    Ok(())
+}
+
+fn download_and_stage(
+    c: &Config,
+    g: &Group,
+    cutlines: &[(String, Option<String>, Option<String>, Footprint)],
+    ctx: &Ctx,
+) -> Result<(Vec<(Item, Vec<PathBuf>)>, Vec<net::Skipped>)> {
+    let items = g
+        .entries
+        .iter()
+        .map(|entry| entry.item.clone())
+        .collect::<Vec<_>>();
+    let by_id = g
+        .entries
+        .iter()
+        .map(|entry| (entry.item.id.as_str(), entry))
+        .collect::<HashMap<_, _>>();
+    let mut order = (0..g.entries.len()).collect::<Vec<_>>();
+    if g.clip && !g.note.starts_with("混合") {
+        order.sort_by(|a, b| g.entries[*a].item.sheet.cmp(&g.entries[*b].item.sheet));
+    }
+    let rank = order
+        .iter()
+        .enumerate()
+        .map(|(rank, index)| (g.entries[*index].item.id.as_str(), rank))
+        .collect::<HashMap<_, _>>();
+    let (tx, rx) = mpsc::channel();
+    std::thread::scope(|scope| {
+        let worker = scope.spawn(|| {
+            net::download_many_with_progress(&items, &g.cache, c.dl_workers, ctx, move |event| {
+                tx.send(event)
+                    .map_err(|_| anyhow!("圖磚管線已停止接收下載結果"))
+            })
+        });
+        let mut pending = BTreeMap::new();
+        let mut next = 0;
+        let mut render_error = None;
+        for event in rx {
+            if render_error.is_some() {
+                continue;
+            }
+            if g.per_file {
+                if let Err(error) = stage_download_event(c, g, event, &by_id, cutlines, ctx) {
+                    render_error = Some(error);
+                }
+                continue;
+            }
+            let event_rank = match &event {
+                net::DownloadProgress::Complete(item, _) => rank[item.id.as_str()],
+                net::DownloadProgress::Skipped(skipped) => rank[skipped.id.as_str()],
+            };
+            pending.insert(event_rank, event);
+            while let Some(ready) = pending.remove(&next) {
+                next += 1;
+                if let Err(error) = stage_download_event(c, g, ready, &by_id, cutlines, ctx) {
+                    render_error = Some(error);
+                    break;
+                }
+            }
+        }
+        let downloaded = worker.join().map_err(|_| anyhow!("下載工作執行緒中止"))?;
+        if let Some(error) = render_error {
+            return Err(error);
+        }
+        downloaded
+    })
+}
+
 pub fn run(c: &Config, ctx: &Ctx) -> Result<String> {
     let work = c.work_dir();
     let _lock = WorkLock::acquire(&work)?;
@@ -2625,7 +2796,7 @@ pub fn run(c: &Config, ctx: &Ctx) -> Result<String> {
                 )
             } else {
                 let items: Vec<Item> = g.entries.iter().map(|e| e.item.clone()).collect();
-                let (ok, skipped) = net::download_many(&items, &g.cache, c.dl_workers, ctx)?;
+                let (ok, skipped) = download_and_stage(c, g, &cutlines, ctx)?;
                 let avail: Vec<Item> = ok.iter().map(|(i, _)| i.clone()).collect();
                 let out_base = net::save_report(
                     &g.cache.join("Reports").join(&g.key),
@@ -2666,20 +2837,17 @@ pub fn run(c: &Config, ctx: &Ctx) -> Result<String> {
                         sanitize_name(&stem)
                     };
                     let srcs = sources_for(c, g, &[(e.clone(), vec![p.clone()])], &cutlines)?;
-                    outputs.extend(render_group(
-                        c,
-                        g,
-                        &name,
-                        &out_base.join(layer_id(&stem)),
-                        &srcs,
-                        ctx,
-                    )?);
+                    let layer_base = out_base.join(layer_id(&stem));
+                    promote_progressive_xyz(c, g, Some(p), &layer_base, ctx)?;
+                    outputs.extend(render_group(c, g, &name, &layer_base, &srcs, ctx)?);
                 }
             }
         } else {
             let srcs = sources_for(c, g, &files, &cutlines)?;
+            promote_progressive_xyz(c, g, None, &out_base, ctx)?;
             outputs.extend(render_group(c, g, &g.name, &out_base, &srcs, ctx)?);
         }
+        let _ = std::fs::remove_dir_all(g.cache.join(".tile-pipeline").join(&g.key));
     }
     let mut msg = if outputs.is_empty() {
         "沒有可處理的圖幅，未產生輸出".to_string()

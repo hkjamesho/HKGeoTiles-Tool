@@ -9,26 +9,31 @@ The web interface is served on loopback and opened in your browser. Internet
 access is only needed for live map catalogs, source downloads, and online
 basemaps; local GeoTIFF processing and the offline basemap work without it.
 
-## V5.3.2 installers
+## V5.3.3 installers
 
-V5.3.2 makes XYZ, WMS, and WMTS tile formats explicit for GIS clients. Each
+V5.3.3 starts rendering each completed GeoTIFF while the remaining downloads
+continue, so tile generation no longer waits for the entire download batch. The
+completed high-zoom tiles are staged and resumed by the final build instead of
+being rendered twice.
+
+V5.3.2 made XYZ, WMS, and WMTS tile formats explicit for GIS clients. Each
 layer advertises and serves its native PNG, JPEG, or WebP format, while requested
 formats are transcoded with a format-specific cache entry. Service discovery
 rescans the `publish` folder, so deleted MBTiles disappear from capabilities and
 stop serving, while newly published files become available without a restart.
 This retains V5.3.1's verified publish workflow and MBTiles-bounds preview.
 
-Download the installer for your platform from the [V5.3.2 GitHub release](https://github.com/hkjamesho/HKGeoTiles-Tool/releases/tag/v5.3.2):
+Download the installer for your platform from the [V5.3.3 GitHub release](https://github.com/hkjamesho/HKGeoTiles-Tool/releases/tag/v5.3.3):
 
-- **macOS:** open `HKGeotiles-Tool-v5.3.2-macos-arm64.zip` on Apple Silicon or
-  `HKGeotiles-Tool-v5.3.2-macos-x86_64.zip` on Intel, then open the included app.
+- **macOS:** open `HKGeotiles-Tool-v5.3.3-macos-arm64.zip` on Apple Silicon or
+  `HKGeotiles-Tool-v5.3.3-macos-x86_64.zip` on Intel, then open the included app.
   If Gatekeeper warns about an unidentified developer, Control-click the app and
   choose **Open**. The app is ad-hoc signed, not Apple-notarized.
-- **Windows:** run `HKGeotiles-Tool-v5.3.2-windows-x86_64.msi`. It installs for
+- **Windows:** run `HKGeotiles-Tool-v5.3.3-windows-x86_64.msi`. It installs for
   the current user and adds a Start-menu shortcut. Confirm the unsigned-app
   SmartScreen warning only when you trust this release.
-- **Linux:** run `HKGeotiles-Tool-v5.3.2-linux-x86_64.AppImage` directly, or
-  extract the `HKGeotiles-Tool-v5.3.2-linux-x86_64.tar.gz` archive and run its `hkgeotiles` executable.
+- **Linux:** run `HKGeotiles-Tool-v5.3.3-linux-x86_64.AppImage` directly, or
+  extract the `HKGeotiles-Tool-v5.3.3-linux-x86_64.tar.gz` archive and run its `hkgeotiles` executable.
   Make the AppImage executable with `chmod +x` if required. No installation is
   needed for either Linux package.
 
@@ -49,7 +54,7 @@ responsiveness, but no files are removed from the job.
 
 The release workflow `.github/workflows/release.yml` builds the macOS, Windows,
 and Linux packages natively on their respective GitHub-hosted platforms. Create
-and push a version tag such as `v5.3.2` to produce the release artifacts. The
+and push a version tag such as `v5.3.3` to produce the release artifacts. The
 workflow also supports manual dispatch for artifact validation without creating
 a release.
 

@@ -626,12 +626,22 @@ pub struct Skipped {
 }
 
 /// Bounded-parallel downloads. Per-item network failures are reported as skipped.
-pub fn download_many(
+#[derive(Clone)]
+pub enum DownloadProgress {
+    Complete(Item, Vec<PathBuf>),
+    Skipped(Skipped),
+}
+
+pub fn download_many_with_progress<F>(
     items: &[Item],
     base: &Path,
     workers: usize,
     ctx: &Ctx,
-) -> Result<(Vec<(Item, Vec<PathBuf>)>, Vec<Skipped>)> {
+    on_progress: F,
+) -> Result<(Vec<(Item, Vec<PathBuf>)>, Vec<Skipped>)>
+where
+    F: Fn(DownloadProgress) -> Result<()> + Sync,
+{
     let guards = Guards::default();
     let queue = Mutex::new(
         items
@@ -661,9 +671,14 @@ pub fn download_many(
                     match download(&it.sheet, &it.url, &b, ctx, &guards) {
                         Ok(p) => {
                             let mut g = ok.lock();
-                            g.push((i, it, p));
+                            g.push((i, it.clone(), p.clone()));
                             ctx.log(&format!("下載完成 {}/{}", g.len(), items.len()));
                             ctx.progress(g.len() as u64, items.len() as u64);
+                            drop(g);
+                            if let Err(e) = on_progress(DownloadProgress::Complete(it, p)) {
+                                *fatal.lock() = Some(e);
+                                return;
+                            }
                         }
                         Err(e) if e.is::<crate::jobs::Stopped>() => return,
                         Err(e) if e.to_string().contains("SHA-256 不符") => {
@@ -672,11 +687,18 @@ pub fn download_many(
                         }
                         Err(e) => {
                             ctx.log(&format!("略過 {}；不會為此檔案轉磚：{e:#}", it.sheet));
-                            skipped.lock().push(Skipped {
+                            let skipped_item = Skipped {
                                 id: it.id.clone(),
                                 sheet: it.sheet.clone(),
                                 reason: format!("{e:#}"),
-                            });
+                            };
+                            if let Err(e) =
+                                on_progress(DownloadProgress::Skipped(skipped_item.clone()))
+                            {
+                                *fatal.lock() = Some(e);
+                                return;
+                            }
+                            skipped.lock().push(skipped_item);
                         }
                     }
                 }
