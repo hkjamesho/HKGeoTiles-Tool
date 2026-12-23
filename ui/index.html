@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="/ui/vendor/maplibre-gl.css">
 <link rel="stylesheet" href="/ui/app.css">
 <script src="/ui/vendor/maplibre-gl.js" defer></script>
-<script src="/ui/app.js?v=esri-basemap" defer></script>
+<script src="/ui/app.js?v=5.2.11" defer></script>
 </head>
 <body>
 <header class="top">
@@ -277,7 +277,7 @@
   <section class="pane" data-pane="tools">
     <details class="file-manager" open>
       <summary data-t="MBTiles／GeoTIFF 檔案管理|MBTiles / GeoTIFF file manager"></summary>
-      <p class="hint" data-t="刪除會移至來源資料夾的 HKGeotiles 垃圾箱，可在下方還原。資料夾會整個移入垃圾箱。|Delete moves items to a recoverable HKGeotiles trash beside the source folder. Folders are moved as a whole."></p>
+      <p class="hint" data-t="刪除會移至來源資料夾的 HKGeotiles 垃圾箱，可在下方還原或永久清空。資料夾會整個移入垃圾箱。|Delete moves items to a recoverable HKGeotiles trash beside the source folder. Restore or permanently empty it below. Folders are moved as a whole."></p>
       <label class="field"><span data-t="資料夾|Folder"></span>
         <span class="inline"><input id="manage-dir" spellcheck="false"><button type="button" class="ghost" data-browse="#manage-dir" data-browse-mode="dir" data-t="瀏覽…|Browse…"></button></span>
       </label>
@@ -286,7 +286,10 @@
         <button type="button" class="ghost" id="manage-refresh" data-t="重新整理|Refresh"></button>
       </div>
       <div id="manage-items" class="manage-list"></div>
-      <h3 data-t="垃圾箱|Trash"></h3>
+      <div class="manage-head">
+        <h3 data-t="垃圾箱|Trash"></h3>
+        <button type="button" class="danger" id="manage-empty-trash" data-t="清空垃圾箱|Empty trash"></button>
+      </div>
       <div id="manage-trash" class="manage-list"></div>
     </details>
 
@@ -394,7 +397,8 @@
   <form id="login-form">
     <h2 data-t="管理員登入|Admin sign in"></h2>
     <p class="hint" data-t="登入以管理圖磚、WFS 服務及轉磚工作。|Sign in to manage tile services, WFS, and processing jobs."></p>
-    <label class="field"><span data-t="管理員密碼|Admin password"></span><input id="admin-password" type="password" autocomplete="current-password" required></label>
+    <label class="field"><span data-t="管理員密碼|Admin password"></span><input id="admin-password" type="password" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" required></label>
+    <button type="button" id="admin-reveal" class="ghost" data-t="顯示密碼|Show password"></button>
     <p id="login-error" class="login-error" role="alert" hidden></p>
     <button type="submit" class="primary" data-t="登入|Sign in"></button>
   </form>

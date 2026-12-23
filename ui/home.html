@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="/ui/vendor/maplibre-gl.css">
 <link rel="stylesheet" href="/ui/home.css">
 <script src="/ui/vendor/maplibre-gl.js" defer></script>
-<script src="/ui/home.js" defer></script>
+<script src="/ui/home.js?v=5.2.11" defer></script>
 </head>
 <body>
 <div id="home-map" aria-label="Map of Hong Kong"></div>
@@ -28,7 +28,8 @@
     <form id="home-login" class="login-form">
       <label for="home-password">管理員登入 <span>/ Admin access</span></label>
       <div class="login-controls">
-        <input id="home-password" type="password" autocomplete="current-password" placeholder="Admin password" required>
+        <input id="home-password" type="password" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Admin password" required>
+        <button type="button" id="home-reveal" aria-label="Show password">Show</button>
         <button type="submit" aria-label="Sign in">Open tools <span aria-hidden="true">↗</span></button>
       </div>
       <p id="home-error" role="alert" hidden></p>

@@ -96,6 +96,9 @@ summary { cursor: pointer; padding: 8px 0; font-weight: 600; }
 .login-dialog h2 { font-size: 20px; margin: 0; }
 .login-error { color: var(--danger); font-size: 13px; }
 .file-manager { margin: 0 0 16px; }
+.manage-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 16px; }
+.manage-head h3 { margin: 0; }
+.manage-head button { padding: 3px 8px; font-size: 12px; }
 .manage-list { border-top: 1px solid var(--border); }
 .manage-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--border); }
 .manage-name { min-width: 0; overflow-wrap: anywhere; font-size: 12.5px; }
@@ -256,7 +259,7 @@ dialog footer .muted { flex: 1; font-size: 12px; }
   .toast { position: fixed; bottom: max(8px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); margin: 0; width: max-content; }
   .dock { height: min(200px, 36dvh); }
   .dock header { padding-block: 4px; }
-  .dock header button, .overlay-ctl button, .manage-actions button, .service-endpoint button, .item .download { min-height: 34px; }
+  .dock header button, .overlay-ctl button, .manage-actions button, .manage-head button, .service-endpoint button, .item .download { min-height: 34px; }
   .panes button, .actions button, dialog button { min-height: 38px; }
   .panes button { white-space: normal; max-width: 100%; }
   .inline button { flex: none; }

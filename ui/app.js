@@ -509,6 +509,7 @@ async function loadManagedFiles(path = $('#manage-dir').value || S.cfg.work) {
     items.replaceChildren(...result.items.map(item => manageRow(item, false)));
   }
   const trash = $('#manage-trash');
+  $('#manage-empty-trash').disabled = !result.trash.length;
   if (!result.trash.length) {
     trash.innerHTML = `<div class="manage-empty">${t('垃圾箱是空的', 'Trash is empty')}</div>`;
   } else {
@@ -539,7 +540,17 @@ function manageRow(item, trashed) {
       await loadOutputs();
       toast(t('已還原', 'Restored'));
     });
-    actions.append(restore);
+    const purge = document.createElement('button');
+    purge.type = 'button';
+    purge.className = 'danger';
+    purge.textContent = t('永久刪除', 'Delete forever');
+    purge.onclick = guard(async () => {
+      if (!confirm(t(`永久刪除「${item.name}」？此操作無法還原。`, `Permanently delete “${item.name}”? This cannot be undone.`))) return;
+      await api('/api/manage/purge', { path: item.path });
+      await loadManagedFiles();
+      toast(t('已永久刪除', 'Permanently deleted'));
+    });
+    actions.append(restore, purge);
   } else {
     if (item.directory) {
       const open = document.createElement('button');
@@ -1090,6 +1101,12 @@ async function bootWorkspace() {
   $('#manage-dir').value = S.cfg.work;
   $('#manage-dir').addEventListener('change', guard(() => loadManagedFiles()));
   $('#manage-refresh').onclick = guard(() => loadManagedFiles());
+  $('#manage-empty-trash').onclick = guard(async () => {
+    if (!confirm(t('永久清空此資料夾的垃圾箱？此操作無法還原。', 'Permanently empty this folder’s trash? This cannot be undone.'))) return;
+    const result = await api('/api/manage/empty-trash', { path: $('#manage-dir').value });
+    await loadManagedFiles();
+    toast(t(`已永久刪除 ${result.removed} 個項目`, `Permanently deleted ${result.removed} item(s)`));
+  });
   $('#manage-up').onclick = guard(() => {
     const parent = $('#manage-dir').value.replace(/[\\/][^\\/]+$/, '');
     if (parent) return loadManagedFiles(parent);
@@ -1163,12 +1180,16 @@ async function boot() {
     applyLang();
     const dialog = $('#admin-login');
     dialog.showModal();
+    $('#admin-reveal').onclick = () => {
+      const input = $('#admin-password');
+      input.type = input.type === 'password' ? 'text' : 'password';
+    };
     $('#login-form').onsubmit = async event => {
       event.preventDefault();
       const error = $('#login-error');
       error.hidden = true;
       try {
-        const result = await api('/api/auth/login', { password: $('#admin-password').value });
+        const result = await api('/api/auth/login', { password: $('#admin-password').value.trim() });
         S.token = result.token;
         localStorage.setItem('hkgeotiles.app-token', S.token);
         const session = await api('/api/auth/session');

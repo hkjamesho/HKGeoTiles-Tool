@@ -81,6 +81,7 @@ pub struct App {
     tiles: Mutex<HashMap<String, Arc<Reader>>>,
     tile_cache: Mutex<TileCache>,
     admin_hash: Option<[u8; 32]>,
+    admin_fold_hash: Option<[u8; 32]>,
     sessions: Mutex<HashMap<String, Instant>>,
 }
 
@@ -181,6 +182,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/manage/list", post(manage_list))
         .route("/api/manage/delete", post(manage_delete))
         .route("/api/manage/restore", post(manage_restore))
+        .route("/api/manage/purge", post(manage_purge))
+        .route("/api/manage/empty-trash", post(manage_empty_trash))
         .route("/api/open", post(open_path))
         .route("/api/crop/preview", post(crop_preview))
         .route("/api/crop/suggest", post(crop_suggest))
@@ -358,31 +361,158 @@ fn persistent_session_delete(session: &str) -> Result<()> {
     Ok(())
 }
 
-fn has_bearer_session(app: &App, headers: &HeaderMap) -> bool {
+fn cookie_session(headers: &HeaderMap) -> Option<String> {
     headers
+        .get(header::COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|cookie| {
+            cookie.split(';').find_map(|part| {
+                let (key, value) = part.trim().split_once('=')?;
+                (key == "hkgeotiles_session").then(|| value.to_string())
+            })
+        })
+}
+
+fn presented_credentials(headers: &HeaderMap) -> Vec<String> {
+    let mut tokens = Vec::new();
+    if let Some(token) = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
-        == Some(app.token.as_str())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        tokens.push(token.to_string());
+    }
+    if let Some(token) = headers
+        .get("x-app-token")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        tokens.push(token.to_string());
+    }
+    if let Some(token) = cookie_session(headers) {
+        tokens.push(token);
+    }
+    tokens
 }
 
-fn has_session(app: &App, headers: &HeaderMap) -> bool {
-    if has_bearer_session(app, headers) {
-        return true;
+fn session_key(app: &App) -> Option<[u8; 32]> {
+    let hash = app.admin_hash?;
+    let mut hasher = Sha256::new();
+    hasher.update(b"hkgeotiles-session-v1");
+    hasher.update(hash);
+    Some(hasher.finalize().into())
+}
+
+fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
+    let mut key_block = [0u8; 64];
+    if key.len() > 64 {
+        key_block[..32].copy_from_slice(&Sha256::digest(key));
+    } else {
+        key_block[..key.len()].copy_from_slice(key);
     }
-    let Some(cookie) = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()) else {
+    let mut inner_key = [0x36u8; 64];
+    let mut outer_key = [0x5cu8; 64];
+    for (i, byte) in key_block.iter().enumerate() {
+        inner_key[i] ^= byte;
+        outer_key[i] ^= byte;
+    }
+    let mut inner = Sha256::new();
+    inner.update(inner_key);
+    inner.update(message);
+    let inner = inner.finalize();
+    let mut outer = Sha256::new();
+    outer.update(outer_key);
+    outer.update(inner);
+    outer.finalize().into()
+}
+
+fn issue_session(app: &App) -> String {
+    let expires_at = chrono::Utc::now().timestamp() as u64 + 12 * 60 * 60;
+    let payload = format!("{expires_at}.{}", new_token());
+    let mac = session_key(app)
+        .map(|key| hex::encode(hmac_sha256(&key, payload.as_bytes())))
+        .unwrap_or_default();
+    format!("{payload}.{mac}")
+}
+
+fn session_revoked(session: &str) -> bool {
+    let Ok(conn) = rusqlite::Connection::open(auth_session_path()) else {
         return false;
     };
-    let Some(session) = cookie.split(';').find_map(|part| {
-        let (key, value) = part.trim().split_once('=')?;
-        (key == "hkgeotiles_session").then_some(value)
-    }) else {
+    let _ = conn.execute_batch("CREATE TABLE IF NOT EXISTS revoked_sessions (token TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);");
+    conn.query_row(
+        "SELECT 1 FROM revoked_sessions WHERE token=?1 AND expires_at>?2",
+        rusqlite::params![session, chrono::Utc::now().timestamp()],
+        |_| Ok(true),
+    )
+    .unwrap_or(false)
+}
+
+fn revoke_session(session: &str) -> Result<()> {
+    let conn = rusqlite::Connection::open(auth_session_path())?;
+    conn.execute_batch("CREATE TABLE IF NOT EXISTS revoked_sessions (token TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);")?;
+    let expires_at = chrono::Utc::now().timestamp() + 12 * 60 * 60;
+    conn.execute(
+        "INSERT OR REPLACE INTO revoked_sessions (token, expires_at) VALUES (?1, ?2)",
+        rusqlite::params![session, expires_at],
+    )?;
+    Ok(())
+}
+
+fn signed_session_valid(app: &App, session: &str) -> bool {
+    let Some(key) = session_key(app) else {
         return false;
     };
+    let Some((payload, mac_hex)) = session.rsplit_once('.') else {
+        return false;
+    };
+    let Some((expires_at, _)) = payload.split_once('.') else {
+        return false;
+    };
+    let Ok(expires_at) = expires_at.parse::<u64>() else {
+        return false;
+    };
+    if expires_at <= chrono::Utc::now().timestamp() as u64 || session_revoked(session) {
+        return false;
+    }
+    let Ok(mac) = hex::decode(mac_hex) else {
+        return false;
+    };
+    if mac.len() != 32 {
+        return false;
+    }
+    let expected = hmac_sha256(&key, payload.as_bytes());
+    expected
+        .iter()
+        .zip(mac.iter())
+        .fold(0u8, |diff, (a, b)| diff | (a ^ b))
+        == 0
+}
+
+fn stored_session_valid(app: &App, session: &str) -> bool {
     let now = Instant::now();
     let mut sessions = app.sessions.lock();
     sessions.retain(|_, expires| *expires > now);
     sessions.contains_key(session) || persistent_session_valid(session)
+}
+
+fn credential_accepted(app: &App, token: &str) -> bool {
+    token == app.token || signed_session_valid(app, token) || stored_session_valid(app, token)
+}
+
+fn has_session(app: &App, headers: &HeaderMap) -> bool {
+    presented_credentials(headers)
+        .iter()
+        .any(|token| credential_accepted(app, token))
+}
+
+fn durable_token(app: &App, headers: &HeaderMap) -> Option<String> {
+    presented_credentials(headers).into_iter().find(|token| {
+        signed_session_valid(app, token) || stored_session_valid(app, token) || token == &app.token
+    })
 }
 
 #[derive(Deserialize)]
@@ -390,23 +520,57 @@ struct LoginBody {
     password: String,
 }
 
+fn normalize_password(password: &str) -> String {
+    let mut normalized = String::with_capacity(password.len());
+    for c in password.trim().chars() {
+        if matches!(
+            c,
+            '\u{200b}' | '\u{200c}' | '\u{200d}' | '\u{feff}' | '\u{00a0}'
+        ) {
+            continue;
+        }
+        if ('\u{ff01}'..='\u{ff5e}').contains(&c) {
+            if let Some(ascii) = char::from_u32(c as u32 - 0xfee0) {
+                normalized.push(ascii);
+                continue;
+            }
+        }
+        normalized.push(c);
+    }
+    normalized.trim().to_string()
+}
+
+fn password_digest(password: &str) -> [u8; 32] {
+    Sha256::digest(normalize_password(password).as_bytes()).into()
+}
+
+fn password_fold_digest(password: &str) -> [u8; 32] {
+    Sha256::digest(normalize_password(password).to_ascii_lowercase().as_bytes()).into()
+}
+
 fn password_matches(app: &App, password: &str) -> bool {
-    let Some(expected) = app.admin_hash else {
-        return false;
-    };
-    let actual: [u8; 32] = Sha256::digest(password.as_bytes()).into();
-    actual
-        .iter()
-        .zip(expected.iter())
-        .fold(0u8, |diff, (a, b)| diff | (a ^ b))
-        == 0
+    let actual = password_digest(password);
+    let folded = password_fold_digest(password);
+    app.admin_hash.is_some_and(|expected| {
+        actual
+            .iter()
+            .zip(expected.iter())
+            .fold(0u8, |diff, (a, b)| diff | (a ^ b))
+            == 0
+    }) || app.admin_fold_hash.is_some_and(|expected| {
+        folded
+            .iter()
+            .zip(expected.iter())
+            .fold(0u8, |diff, (a, b)| diff | (a ^ b))
+            == 0
+    })
 }
 
 async fn auth_session(State(app): St, headers: HeaderMap) -> Response {
-    let authenticated = has_session(&app, &headers) || has_bearer_session(&app, &headers);
+    let token = durable_token(&app, &headers);
     (
         [(header::CACHE_CONTROL, "no-store")],
-        Json(json!({"authenticated": authenticated, "token": authenticated.then_some(&app.token)})),
+        Json(json!({"authenticated": token.is_some(), "token": token})),
     )
         .into_response()
 }
@@ -419,7 +583,7 @@ async fn auth_login(
     if !password_matches(&app, &body.password) {
         return Err(anyhow!("invalid admin password").into());
     }
-    let session = new_token();
+    let session = issue_session(&app);
     app.sessions.lock().insert(
         session.clone(),
         Instant::now() + Duration::from_secs(12 * 60 * 60),
@@ -434,7 +598,7 @@ async fn auth_login(
         "hkgeotiles_session={session}; HttpOnly; SameSite=Lax; Path=/; Max-Age=43200{}",
         if secure { "; Secure" } else { "" }
     );
-    let mut response = Json(json!({"ok": true, "token": app.token})).into_response();
+    let mut response = Json(json!({"ok": true, "token": session})).into_response();
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -446,14 +610,10 @@ async fn auth_login(
 }
 
 async fn auth_logout(State(app): St, headers: HeaderMap) -> Response {
-    if let Some(cookie) = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()) {
-        if let Some(session) = cookie.split(';').find_map(|part| {
-            let (key, value) = part.trim().split_once('=')?;
-            (key == "hkgeotiles_session").then_some(value)
-        }) {
-            app.sessions.lock().remove(session);
-            let _ = persistent_session_delete(session);
-        }
+    for session in presented_credentials(&headers) {
+        app.sessions.lock().remove(&session);
+        let _ = persistent_session_delete(&session);
+        let _ = revoke_session(&session);
     }
     let mut response = Json(json!({"ok": true})).into_response();
     response.headers_mut().insert(
@@ -879,7 +1039,7 @@ fn move_to_trash(path: &Path) -> Result<PathBuf> {
     Ok(target)
 }
 
-fn restore_from_trash(path: &Path) -> Result<PathBuf> {
+fn validated_trash_item(path: &Path) -> Result<(PathBuf, std::fs::Metadata)> {
     let metadata = std::fs::symlink_metadata(path)
         .with_context(|| format!("找不到垃圾箱項目：{}", path.display()))?;
     if metadata.file_type().is_symlink() {
@@ -897,9 +1057,30 @@ fn restore_from_trash(path: &Path) -> Result<PathBuf> {
     else {
         bail!("垃圾箱項目名稱無效");
     };
+    if name.is_empty()
+        || name.contains(['/', '\\'])
+        || name == "."
+        || name == ".."
+        || name.starts_with('.')
+    {
+        bail!("垃圾箱項目名稱無效");
+    }
     if !metadata.is_dir() && !is_managed_file(Path::new(name)) {
         bail!("垃圾箱檔案類型無效");
     }
+    Ok((path, metadata))
+}
+
+fn restore_from_trash(path: &Path) -> Result<PathBuf> {
+    let (path, _) = validated_trash_item(path)?;
+    let trash = path.parent().ok_or_else(|| anyhow!("垃圾箱路徑無效"))?;
+    let Some((_, name)) = path
+        .file_name()
+        .and_then(|v| v.to_str())
+        .and_then(|v| v.split_once("--"))
+    else {
+        bail!("垃圾箱項目名稱無效");
+    };
     let target = trash
         .parent()
         .ok_or_else(|| anyhow!("垃圾箱位置無效"))?
@@ -909,6 +1090,61 @@ fn restore_from_trash(path: &Path) -> Result<PathBuf> {
     }
     std::fs::rename(&path, &target)?;
     Ok(target)
+}
+
+fn purge_trash_item(path: &Path) -> Result<PathBuf> {
+    let (path, metadata) = validated_trash_item(path)?;
+    if metadata.is_dir() {
+        std::fs::remove_dir_all(&path)
+            .with_context(|| format!("無法永久刪除：{}", path.display()))?;
+    } else {
+        std::fs::remove_file(&path).with_context(|| format!("無法永久刪除：{}", path.display()))?;
+    }
+    Ok(path)
+}
+
+fn empty_trash(dir: &Path) -> Result<usize> {
+    let dir = dir
+        .canonicalize()
+        .map_err(|_| anyhow!("找不到資料夾：{}", dir.display()))?;
+    if !dir.is_dir() {
+        bail!("不是資料夾：{}", dir.display());
+    }
+    if dir.ancestors().any(|ancestor| {
+        ancestor.file_name().and_then(|name| name.to_str()) == Some(".hkgeotiles-trash")
+    }) {
+        bail!("不可清空垃圾箱內部路徑");
+    }
+    let trash = dir.join(".hkgeotiles-trash");
+    if !trash.is_dir() {
+        return Ok(0);
+    }
+    let mut removed = 0usize;
+    for entry in std::fs::read_dir(&trash)?.flatten() {
+        let path = entry.path();
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if metadata.file_type().is_symlink() {
+            continue;
+        }
+        let Some((_, name)) = path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .and_then(|value| value.split_once("--"))
+        else {
+            continue;
+        };
+        if !(metadata.is_dir() || is_managed_file(Path::new(name))) {
+            continue;
+        }
+        purge_trash_item(&path)?;
+        removed += 1;
+    }
+    if std::fs::read_dir(&trash)?.flatten().next().is_none() {
+        let _ = std::fs::remove_dir(&trash);
+    }
+    Ok(removed)
 }
 
 async fn manage_list(Json(b): Json<PathBody>) -> ApiResult {
@@ -1016,6 +1252,24 @@ async fn manage_restore(State(app): St, Json(b): Json<PathBody>) -> ApiResult {
     Ok(Json(
         json!({"ok": true, "path": restored.display().to_string()}),
     ))
+}
+
+async fn manage_purge(Json(b): Json<PathBody>) -> ApiResult {
+    let path = sources::expand(&b.path);
+    let removed = blocking(move || purge_trash_item(&path)).await?;
+    Ok(Json(
+        json!({"ok": true, "path": removed.display().to_string()}),
+    ))
+}
+
+async fn manage_empty_trash(Json(b): Json<PathBody>) -> ApiResult {
+    let dir = if b.path.trim().is_empty() {
+        sources::expand("~")
+    } else {
+        sources::expand(&b.path)
+    };
+    let removed = blocking(move || empty_trash(&dir)).await?;
+    Ok(Json(json!({"ok": true, "removed": removed})))
 }
 
 async fn open_path(Json(b): Json<PathBody>) -> ApiResult {
@@ -1683,7 +1937,8 @@ pub fn serve(host: &str, port: u16, browser: bool, public: bool) -> Result<()> {
         _ if public => bail!("HKGEOTILES_ADMIN_PASSWORD must be set for public deployments"),
         _ => (new_token(), true),
     };
-    let admin_hash: [u8; 32] = Sha256::digest(admin_password.as_bytes()).into();
+    let admin_hash = password_digest(&admin_password);
+    let admin_fold_hash = password_fold_digest(&admin_password);
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
@@ -1701,6 +1956,7 @@ pub fn serve(host: &str, port: u16, browser: bool, public: bool) -> Result<()> {
             tiles: Mutex::default(),
             tile_cache: Mutex::default(),
             admin_hash: Some(admin_hash),
+            admin_fold_hash: Some(admin_fold_hash),
             sessions: Mutex::default(),
         });
         let url = format!("http://127.0.0.1:{port}/");
@@ -1730,7 +1986,7 @@ pub fn serve_mbtiles(file: &Path, port: u16, lan: bool) -> Result<()> {
     rt.block_on(async move {
         let host = if lan { "0.0.0.0" } else { "127.0.0.1" };
         let listener = tokio::net::TcpListener::bind(format!("{host}:{port}")).await?;
-        let app = Arc::new(App { jobs: Jobs::default(), token: new_token(), lan, port, tiles: Mutex::default(), tile_cache: Mutex::default(), admin_hash: None, sessions: Mutex::default() });
+        let app = Arc::new(App { jobs: Jobs::default(), token: new_token(), lan, port, tiles: Mutex::default(), tile_cache: Mutex::default(), admin_hash: None, admin_fold_hash: None, sessions: Mutex::default() });
         let info = register(&app, &p)?;
         eprintln!("Serving {} ({} tiles)", p.display(), app.tiles.lock().values().next().map(|r| r.count().unwrap_or(0)).unwrap_or(0));
         eprintln!("XYZ:      http://{host}:{port}/xyz/{}/{{z}}/{{x}}/{{y}}", info["id"].as_str().unwrap());
@@ -1786,6 +2042,7 @@ mod tests {
             tiles: Mutex::default(),
             tile_cache: Mutex::default(),
             admin_hash: None,
+            admin_fold_hash: None,
             sessions: Mutex::default(),
         });
         let output = register(&app, path).unwrap();
@@ -2001,6 +2258,7 @@ mod tests {
             tiles: Mutex::default(),
             tile_cache: Mutex::default(),
             admin_hash: None,
+            admin_fold_hash: None,
             sessions: Mutex::default(),
         });
         let output = register(&app, &path).unwrap();
@@ -2076,7 +2334,67 @@ mod tests {
     }
 
     #[test]
+    fn trash_can_be_emptied_without_touching_live_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let live = temp.path().join("keep.mbtiles");
+        std::fs::write(&live, b"live").unwrap();
+        let doomed = temp.path().join("old.mbtiles");
+        std::fs::write(&doomed, b"old").unwrap();
+        let folder = temp.path().join("archive");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("inside.tif"), b"tif").unwrap();
+        move_to_trash(&doomed).unwrap();
+        move_to_trash(&folder).unwrap();
+        std::fs::write(
+            temp.path().join(".hkgeotiles-trash").join("notes.txt"),
+            b"stray",
+        )
+        .unwrap();
+
+        assert_eq!(empty_trash(temp.path()).unwrap(), 2);
+        assert_eq!(std::fs::read(&live).unwrap(), b"live");
+        assert!(!doomed.exists());
+        assert!(!folder.exists());
+        assert_eq!(
+            std::fs::read(temp.path().join(".hkgeotiles-trash").join("notes.txt")).unwrap(),
+            b"stray"
+        );
+        assert_eq!(empty_trash(temp.path()).unwrap(), 0);
+
+        let another = temp.path().join("gone.tiff");
+        std::fs::write(&another, b"tiff").unwrap();
+        let trashed = move_to_trash(&another).unwrap();
+        purge_trash_item(&trashed).unwrap();
+        assert!(!trashed.exists());
+        assert!(purge_trash_item(&live).is_err());
+        assert!(empty_trash(&temp.path().join(".hkgeotiles-trash")).is_err());
+    }
+
+    #[test]
     fn xml_values_are_escaped() {
         assert_eq!(xml_escape("a&<b>\"'"), "a&amp;&lt;b&gt;&quot;&apos;");
+    }
+
+    #[test]
+    fn admin_password_accepts_case_spacing_and_fullwidth_characters() {
+        let configured = "Secret@5354";
+        let app = App {
+            jobs: Jobs::default(),
+            token: "launch".into(),
+            lan: true,
+            port: 8765,
+            tiles: Mutex::default(),
+            tile_cache: Mutex::default(),
+            admin_hash: Some(password_digest(configured)),
+            admin_fold_hash: Some(password_fold_digest(configured)),
+            sessions: Mutex::default(),
+        };
+        assert!(password_matches(&app, configured));
+        assert!(password_matches(&app, "  secret@5354  "));
+        assert!(password_matches(&app, "SECRET＠5354"));
+        assert!(!password_matches(&app, "Secret@5355"));
+        let session = issue_session(&app);
+        assert!(signed_session_valid(&app, &session));
+        assert!(!signed_session_valid(&app, "1.nonce.00"));
     }
 }

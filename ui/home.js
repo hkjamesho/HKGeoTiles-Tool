@@ -25,7 +25,18 @@ document.addEventListener('DOMContentLoaded', () => {
   loadPublicServices();
 
   const form = document.querySelector('#home-login');
-  fetch('/api/auth/session', { cache: 'no-store', credentials: 'include' })
+  const storedToken = localStorage.getItem('hkgeotiles.app-token') || '';
+  document.querySelector('#home-reveal').onclick = () => {
+    const input = document.querySelector('#home-password');
+    const reveal = input.type === 'password';
+    input.type = reveal ? 'text' : 'password';
+    document.querySelector('#home-reveal').textContent = reveal ? 'Hide' : 'Show';
+  };
+  fetch('/api/auth/session', {
+    cache: 'no-store',
+    credentials: 'include',
+    headers: storedToken ? { authorization: `Bearer ${storedToken}` } : {},
+  })
     .then(response => response.json())
     .then(session => {
       if (!session.authenticated) return;
@@ -52,7 +63,7 @@ document.addEventListener('DOMContentLoaded', () => {
         credentials: 'include',
         cache: 'no-store',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ password: document.querySelector('#home-password').value }),
+        body: JSON.stringify({ password: document.querySelector('#home-password').value.trim() }),
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || 'Sign-in failed');
