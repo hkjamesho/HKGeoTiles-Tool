@@ -170,6 +170,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/auth/session", get(auth_session))
         .route("/api/auth/logout", post(auth_logout))
         .route("/api/state", get(state))
+        .route("/api/settings", post(save_settings))
         .route("/api/catalogs", post(catalogs))
         .route("/api/index", post(index_geojson))
         .route("/api/preview", post(preview))
@@ -309,11 +310,75 @@ async fn static_file(AxPath(path): AxPath<String>) -> Response {
 }
 
 async fn state(State(app): St) -> Json<Value> {
+    let (settings, ui) = load_persisted_settings().unwrap_or((None, json!({})));
     Json(json!({
         "app": "HKGeotiles Tool", "version": env!("CARGO_PKG_VERSION"),
-        "public": app.lan, "defaults": Config::default(), "attribution": crate::ATTRIBUTION, "os": std::env::consts::OS,
+        "public": app.lan, "defaults": Config::default(), "settings": settings, "ui": ui,
+        "attribution": crate::ATTRIBUTION, "os": std::env::consts::OS,
         "historical": sources::historical_catalog().unwrap_or_default(),
     }))
+}
+
+fn load_persisted_settings_from(path: &Path) -> Result<(Option<Config>, Value)> {
+    let conn = rusqlite::Connection::open(path)?;
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at INTEGER NOT NULL);",
+    )?;
+    let config = conn
+        .query_row(
+            "SELECT data FROM app_settings WHERE key='config'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .ok()
+        .and_then(|data| serde_json::from_str(&data).ok());
+    let ui = conn
+        .query_row("SELECT data FROM app_settings WHERE key='ui'", [], |row| {
+            row.get::<_, String>(0)
+        })
+        .ok()
+        .and_then(|data| serde_json::from_str(&data).ok())
+        .unwrap_or_else(|| json!({}));
+    Ok((config, ui))
+}
+
+fn load_persisted_settings() -> Result<(Option<Config>, Value)> {
+    load_persisted_settings_from(&auth_session_path())
+}
+
+fn persist_settings_to(path: &Path, config: &Config, ui: &Value) -> Result<i64> {
+    let conn = rusqlite::Connection::open(path)?;
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at INTEGER NOT NULL);",
+    )?;
+    let now = chrono::Utc::now().timestamp();
+    conn.execute(
+        "INSERT INTO app_settings(key,data,updated_at) VALUES('config',?1,?2) ON CONFLICT(key) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at",
+        rusqlite::params![serde_json::to_string(config)?, now],
+    )?;
+    conn.execute(
+        "INSERT INTO app_settings(key,data,updated_at) VALUES('ui',?1,?2) ON CONFLICT(key) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at",
+        rusqlite::params![serde_json::to_string(ui)?, now],
+    )?;
+    Ok(now)
+}
+
+#[derive(Deserialize)]
+struct SaveSettings {
+    config: Config,
+    #[serde(default)]
+    ui: Value,
+}
+
+async fn save_settings(Json(body): Json<SaveSettings>) -> ApiResult {
+    body.config.validate()?;
+    blocking(move || {
+        let now = persist_settings_to(&auth_session_path(), &body.config, &body.ui)?;
+        Ok(json!({"ok": true, "saved_at": now}))
+    })
+    .await
+    .map(Json)
+    .map_err(Into::into)
 }
 
 fn auth_session_path() -> PathBuf {
@@ -3279,6 +3344,22 @@ mod tests {
     #[test]
     fn xml_values_are_escaped() {
         assert_eq!(xml_escape("a&<b>\"'"), "a&amp;&lt;b&gt;&quot;&apos;");
+    }
+
+    #[test]
+    fn processing_and_ui_settings_survive_reload() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("settings.db");
+        let mut config = Config::default();
+        config.mbtiles_name = "Shared layer".into();
+        config.tile_workers = 7;
+        let ui = json!({"lang":"en","theme":"dark","basemap":"esri","workspace":"map"});
+        persist_settings_to(&path, &config, &ui).unwrap();
+        let (loaded_config, loaded_ui) = load_persisted_settings_from(&path).unwrap();
+        let loaded_config = loaded_config.unwrap();
+        assert_eq!(loaded_config.mbtiles_name, "Shared layer");
+        assert_eq!(loaded_config.tile_workers, 7);
+        assert_eq!(loaded_ui, ui);
     }
 
     #[test]

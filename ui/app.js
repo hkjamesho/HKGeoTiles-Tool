@@ -42,6 +42,31 @@ async function api(path, body) {
 }
 
 let toastTimer;
+let settingsTimer;
+function uiSettings() {
+  return {
+    lang: S.lang,
+    theme: document.documentElement.dataset.theme || 'light',
+    basemap: $('#basemap')?.value || 'landsd',
+    workspace: $('.layout')?.dataset.workspace || 'split',
+  };
+}
+function persistSettings(keepalive = false) {
+  if (!Object.keys(S.cfg).length) return;
+  const headers = { 'content-type': 'application/json' };
+  if (S.token) headers['x-app-token'] = S.token;
+  fetch('/api/settings', {
+    method: 'POST', credentials: 'include', cache: 'no-store', keepalive,
+    headers,
+    body: JSON.stringify({ config: S.cfg, ui: uiSettings() }),
+  }).then(response => {
+    if (!response.ok) console.warn('Could not save shared settings', response.status);
+  }).catch(error => console.warn('Could not save shared settings', error));
+}
+function scheduleSettingsSave() {
+  clearTimeout(settingsTimer);
+  settingsTimer = setTimeout(() => persistSettings(), 150);
+}
 function toast(msg, error = false) {
   const el = $('#toast');
   el.textContent = msg; el.className = 'toast' + (error ? ' error' : ''); el.hidden = false;
@@ -50,7 +75,10 @@ function toast(msg, error = false) {
 const guard = fn => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message, true); } };
 
 // ---------------------------------------------------------------- config <-> form
-function save() { localStorage.setItem(STORE, JSON.stringify(S.cfg)); }
+function save() {
+  localStorage.setItem(STORE, JSON.stringify(S.cfg));
+  scheduleSettingsSave();
+}
 
 function readField(el) {
   const k = el.dataset.k;
@@ -223,6 +251,7 @@ const selectedFilter = () => ['any',
 function setBasemap() {
   const m = S.map, key = $('#basemap').value;
   localStorage.setItem('hkgeotiles.basemap', key);
+  scheduleSettingsSave();
   for (const id of ['bm0', 'bm1']) { if (m.getLayer(id)) m.removeLayer(id); if (m.getSource(id)) m.removeSource(id); }
   const before = m.getLayer('overlay') ? 'overlay' : (m.getLayer('index-fill') ? 'index-fill' : undefined);
   BASEMAPS[key]().forEach((url, i) => {
@@ -1121,27 +1150,50 @@ async function loadCatalogs() {
 }
 
 async function bootWorkspace() {
-  const theme = localStorage.getItem('hkgeotiles.theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-  document.documentElement.dataset.theme = theme;
-  const savedBase = localStorage.getItem('hkgeotiles.basemap');
-  $('#basemap').value = BASEMAPS[savedBase] ? savedBase : 'landsd';
   const st = await api('/api/state');
+  const localTheme = localStorage.getItem('hkgeotiles.theme');
+  const localBase = localStorage.getItem('hkgeotiles.basemap');
+  const localWorkspace = sessionStorage.getItem('hkgeotiles.workspace');
+  const sharedUi = st.ui && typeof st.ui === 'object' ? st.ui : {};
+  const theme = ['dark', 'light'].includes(sharedUi.theme)
+    ? sharedUi.theme
+    : (localTheme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+  S.lang = ['zh', 'en'].includes(sharedUi.lang)
+    ? sharedUi.lang
+    : (localStorage.getItem('hkgeotiles.lang') || 'zh');
+  document.documentElement.dataset.theme = theme;
+  localStorage.setItem('hkgeotiles.theme', theme);
+  localStorage.setItem('hkgeotiles.lang', S.lang);
+  const savedBase = sharedUi.basemap || localBase;
+  $('#basemap').value = BASEMAPS[savedBase] ? savedBase : 'landsd';
+  S.sharedWorkspace = ['split', 'panel', 'map'].includes(sharedUi.workspace)
+    ? sharedUi.workspace
+    : localWorkspace;
   S.defaults = st.defaults;
   S.catalogs = { survey: [], historical: st.historical || [] };
   $('#version').textContent = 'v' + st.version;
-  let saved = {};
-  try { saved = JSON.parse(localStorage.getItem(STORE) || '{}'); } catch { /* ignore */ }
+  let saved = st.settings;
+  if (!saved || typeof saved !== 'object') {
+    saved = {};
+    try { saved = JSON.parse(localStorage.getItem(STORE) || '{}'); } catch { /* ignore */ }
+  }
   if (st.public && !String(saved.work || '').startsWith('/private/')) saved.work = st.defaults.work;
   S.cfg = { ...st.defaults, ...saved };
+  localStorage.setItem(STORE, JSON.stringify(S.cfg));
   bindForm(); writeAll(); applyLang(); renderTownEditions();
+  if (!st.settings) scheduleSettingsSave();
+  window.addEventListener('pagehide', () => persistSettings(true));
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') persistSettings(true);
+  });
 
   $$('.tabs button').forEach(b => b.onclick = () => {
     $$('.tabs button').forEach(x => x.classList.toggle('active', x === b));
     $$('.pane').forEach(p => p.classList.toggle('active', p.dataset.pane === b.dataset.tab));
     if (b.dataset.tab === 'output') guard(loadOutputs)();
   });
-  $('#lang').onclick = () => { S.lang = S.lang === 'en' ? 'zh' : 'en'; localStorage.setItem('hkgeotiles.lang', S.lang); applyLang(); };
-  $('#theme').onclick = () => { const d = document.documentElement; d.dataset.theme = d.dataset.theme === 'dark' ? 'light' : 'dark'; localStorage.setItem('hkgeotiles.theme', d.dataset.theme); S.map?.setPaintProperty('bg', 'background-color', d.dataset.theme === 'dark' ? '#11161c' : '#eef1f4'); };
+  $('#lang').onclick = () => { S.lang = S.lang === 'en' ? 'zh' : 'en'; localStorage.setItem('hkgeotiles.lang', S.lang); applyLang(); scheduleSettingsSave(); };
+  $('#theme').onclick = () => { const d = document.documentElement; d.dataset.theme = d.dataset.theme === 'dark' ? 'light' : 'dark'; localStorage.setItem('hkgeotiles.theme', d.dataset.theme); S.map?.setPaintProperty('bg', 'background-color', d.dataset.theme === 'dark' ? '#11161c' : '#eef1f4'); scheduleSettingsSave(); };
   $('#logout').onclick = guard(async () => { await api('/api/auth/logout', {}); localStorage.removeItem('hkgeotiles.app-token'); S.token = ''; location.href = '/'; });
   $('#basemap').onchange = () => setBasemap();
   $('#hist-filter').oninput = renderHistorical;
@@ -1207,8 +1259,9 @@ async function bootWorkspace() {
   $$('.view-switch button').forEach(b => b.onclick = () => {
     sessionStorage.setItem('hkgeotiles.workspace', b.dataset.workspace);
     applyWorkspaceLayout();
+    scheduleSettingsSave();
   });
-  applyWorkspaceLayout();
+  applyWorkspaceLayout(S.sharedWorkspace);
   compactWorkspace.addEventListener('change', () => applyWorkspaceLayout());
   expandDock(!compactWorkspace.matches);
 

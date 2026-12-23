@@ -9,7 +9,11 @@ The web interface is served on loopback and opened in your browser. Internet
 access is only needed for live map catalogs, source downloads, and online
 basemaps; local GeoTIFF processing and the offline basemap work without it.
 
-## V5.3.6 installers
+## V5.3.7 installers
+
+V5.3.7 stores processing settings and UI preferences in the persistent Railway
+volume database. Refreshes and different browsers now load the same source,
+zoom, worker, MBTiles, language, theme, basemap, and workspace settings.
 
 V5.3.6 adds authenticated large-file uploads from the web UI. Uploaded MBTiles
 are verified and published atomically to `publish`. GZIP and TAR.GZ files are
@@ -37,17 +41,17 @@ rescans the `publish` folder, so deleted MBTiles disappear from capabilities and
 stop serving, while newly published files become available without a restart.
 This retains V5.3.1's verified publish workflow and MBTiles-bounds preview.
 
-Download the installer for your platform from the [V5.3.6 GitHub release](https://github.com/hkjamesho/HKGeoTiles-Tool/releases/tag/v5.3.6):
+Download the installer for your platform from the [V5.3.7 GitHub release](https://github.com/hkjamesho/HKGeoTiles-Tool/releases/tag/v5.3.7):
 
-- **macOS:** open `HKGeotiles-Tool-v5.3.6-macos-arm64.zip` on Apple Silicon or
-  `HKGeotiles-Tool-v5.3.6-macos-x86_64.zip` on Intel, then open the included app.
+- **macOS:** open `HKGeotiles-Tool-v5.3.7-macos-arm64.zip` on Apple Silicon or
+  `HKGeotiles-Tool-v5.3.7-macos-x86_64.zip` on Intel, then open the included app.
   If Gatekeeper warns about an unidentified developer, Control-click the app and
   choose **Open**. The app is ad-hoc signed, not Apple-notarized.
-- **Windows:** run `HKGeotiles-Tool-v5.3.6-windows-x86_64.msi`. It installs for
+- **Windows:** run `HKGeotiles-Tool-v5.3.7-windows-x86_64.msi`. It installs for
   the current user and adds a Start-menu shortcut. Confirm the unsigned-app
   SmartScreen warning only when you trust this release.
-- **Linux:** run `HKGeotiles-Tool-v5.3.6-linux-x86_64.AppImage` directly, or
-  extract the `HKGeotiles-Tool-v5.3.6-linux-x86_64.tar.gz` archive and run its `hkgeotiles` executable.
+- **Linux:** run `HKGeotiles-Tool-v5.3.7-linux-x86_64.AppImage` directly, or
+  extract the `HKGeotiles-Tool-v5.3.7-linux-x86_64.tar.gz` archive and run its `hkgeotiles` executable.
   Make the AppImage executable with `chmod +x` if required. No installation is
   needed for either Linux package.
 
@@ -68,7 +72,7 @@ responsiveness, but no files are removed from the job.
 
 The release workflow `.github/workflows/release.yml` builds the macOS, Windows,
 and Linux packages natively on their respective GitHub-hosted platforms. Create
-and push a version tag such as `v5.3.6` to produce the release artifacts. The
+and push a version tag such as `v5.3.7` to produce the release artifacts. The
 workflow also supports manual dispatch for artifact validation without creating
 a release.
 
