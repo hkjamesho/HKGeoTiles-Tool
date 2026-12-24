@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HK GeoTiles — OpenLayers Map Viewer</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ol@10/ol.css">
+<style>
+  :root{
+    --text:#2C2C2B; --secondary:#7D7A75; --canvas:#FFFFFF; --soft:#F9F8F7;
+    --surface:#F0EFED; --border:#E6E5E3; --accent:#2783DE;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;color:var(--text)}
+  #app{display:flex;flex-direction:column;height:100%}
+  header{
+    display:flex;align-items:baseline;gap:12px;padding:10px 16px;
+    background:var(--canvas);border-bottom:1px solid var(--border);flex:0 0 auto;
+  }
+  header h1{font-size:17px;margin:0;font-weight:650;letter-spacing:.2px}
+  header p{margin:0;font-size:13px;color:var(--secondary)}
+  #main{display:flex;flex:1;min-height:0;position:relative}
+  #panel{
+    width:304px;flex:0 0 auto;overflow-y:auto;background:var(--soft);
+    border-right:1px solid var(--border);padding:16px;font-size:14px;
+  }
+  #panel h2{
+    font-size:12px;text-transform:uppercase;letter-spacing:.8px;color:var(--secondary);
+    margin:20px 0 8px;font-weight:650;
+  }
+  #panel h2:first-child{margin-top:0}
+  .card{background:var(--canvas);border:1px solid var(--border);border-radius:8px;padding:8px 10px}
+  .card + .card{margin-top:6px}
+  label.row{display:flex;align-items:center;gap:8px;padding:3px 0;cursor:pointer;line-height:1.35}
+  label.row input{accent-color:var(--accent);margin:0;flex:0 0 auto}
+  label.row span{min-width:0}
+  .badge{font-size:11px;color:var(--secondary);background:var(--surface);border-radius:99px;padding:1px 8px;margin-left:auto;white-space:nowrap}
+  details.group{margin-bottom:6px}
+  details.group summary{
+    cursor:pointer;list-style:none;display:flex;align-items:center;gap:6px;
+    font-weight:600;font-size:13px;padding:7px 10px;background:var(--canvas);
+    border:1px solid var(--border);border-radius:8px;
+  }
+  details.group summary::before{content:"\25B8";color:var(--secondary);font-size:11px;transition:transform .15s}
+  details.group[open] summary::before{transform:rotate(90deg)}
+  details.group .items{border:1px solid var(--border);border-top:none;border-radius:0 0 8px 8px;padding:4px 10px 8px;background:var(--canvas);margin-top:-6px;padding-top:12px}
+  .slider-row{display:flex;align-items:center;gap:10px;padding:6px 0}
+  .slider-row label{font-size:13px;flex:0 0 auto;color:var(--secondary);min-width:74px}
+  input[type=range]{flex:1;accent-color:var(--accent)}
+  .slider-val{font-size:12px;color:var(--secondary);min-width:36px;text-align:right}
+  #map{flex:1;min-width:0}
+  #panel-toggle{
+    display:none;position:absolute;top:12px;left:12px;z-index:40;border:1px solid var(--border);
+    background:var(--canvas);border-radius:8px;padding:8px 12px;font-size:14px;cursor:pointer;
+    box-shadow:0 1px 2px rgba(0,0,0,.05);
+  }
+  #coords{
+    position:absolute;bottom:6px;left:8px;z-index:10;background:rgba(255,255,255,.92);
+    border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:12px;color:var(--secondary);
+    font-variant-numeric:tabular-nums;pointer-events:none;
+  }
+  @media (max-width:760px){
+    #panel{position:absolute;inset:0 auto 0 0;z-index:30;transform:translateX(-100%);transition:transform .2s;box-shadow:0 4px 12px rgba(0,0,0,.08)}
+    body.panel-open #panel{transform:none}
+    #panel-toggle{display:block}
+    header p{display:none}
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>HK GeoTiles Viewer</h1>
+    <p>Historic maps &amp; aerial photos of Hong Kong — hkgeotiles.app GeoServer WMTS over LandsD base maps</p>
+  </header>
+  <div id="main">
+    <button id="panel-toggle" aria-label="Toggle layer panel">&#8801; Layers</button>
+    <aside id="panel" aria-label="Layer panel">
+      <h2>Base map</h2>
+      <div class="card" id="basemaps"></div>
+
+      <h2>Overlays &middot; hkgeotiles.app (WMTS)</h2>
+      <div class="card slider-row">
+        <label for="opacity">Opacity</label>
+        <input type="range" id="opacity" min="0" max="100" value="85">
+        <span class="slider-val" id="opacity-val">85%</span>
+      </div>
+      <div id="overlay-groups" style="margin-top:8px"></div>
+      <p style="font-size:12px;color:var(--secondary);line-height:1.5;margin-top:14px">
+        Tile layers served by <a href="https://hkgeotiles.app" target="_blank" rel="noopener">hkgeotiles.app</a> GeoServer (WMTS).
+        Base maps &copy; Lands Department, HKSAR Government; Esri.
+      </p>
+    </aside>
+    <div id="map"></div>
+    <div id="coords"></div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/ol@10/dist/ol.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/proj4@2/dist/proj4.js"></script>
+<script>
+(function(){
+  'use strict';
+
+  // HK1980 Grid (EPSG:2326) for coordinate readout
+  proj4.defs('EPSG:2326', '+proj=tmerc +lat_0=22.31213333333334 +lon_0=114.1785555555556 +k=1 +x_0=836694.05 +y_0=819069.8 +ellps=intl +units=m +no_defs');
+  ol.proj.proj4.register(proj4);
+
+  var HK_CENTER = ol.proj.fromLonLat([114.1694, 22.3193]);
+
+  // ---------- Base maps ----------
+  var basemaps = [
+    { id:'landsd', name:'LandsD Basemap', src:function(){ return new ol.source.XYZ({
+        url:'https://mapapi.hkmapservice.gov.hk/gs/api/v1.0.0/xyz/basemap/WGS84/{z}/{x}/{y}.png',
+        maxZoom:20, attributions:'\u00A9 Lands Department, HKSAR Government' });} },
+    { id:'landsd-img', name:'LandsD Imagery', src:function(){ return new ol.source.XYZ({
+        url:'https://mapapi.hkmapservice.gov.hk/gs/api/v1.0.0/xyz/imagery/WGS84/{z}/{x}/{y}.png',
+        maxZoom:20, attributions:'\u00A9 Lands Department, HKSAR Government' });} },
+    { id:'esri-topo', name:'Esri World Topo', src:function(){ return new ol.source.XYZ({
+        url:'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+        maxZoom:19, attributions:'Tiles \u00A9 Esri \u2014 Source: Esri, USGS, NOAA' });} },
+    { id:'esri', name:'Esri World Imagery', src:function(){ return new ol.source.XYZ({
+        url:'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        maxZoom:19, attributions:'Tiles \u00A9 Esri \u2014 Source: Esri, Maxar, Earthstar Geographics' });} },
+    { id:'none', name:'None (overlays only)', src:null }
+  ];
+
+  // ---------- hkgeotiles WMTS overlay catalogue ----------
+  var WMTS_URL = 'https://hkgeotiles.app/geoserver/gwc/service/wmts';
+  function makeWmtsGrid(maxZ){
+    return new ol.tilegrid.WMTS({
+      origin: [-20037508.342789244, 20037508.342789244],
+      resolutions: Array.from({length:maxZ+1}, function(_,z){ return 156543.03392804097 / Math.pow(2,z); }),
+      matrixIds:   Array.from({length:maxZ+1}, function(_,z){ return String(z); })
+    });
+  }
+
+  // [wmts layer id, label, minZ, maxZ, defaultOn?]
+  var groups = [
+    { name:'Historic Survey Maps', open:true, layers:[
+      ['a4adad38458aff63','HD12A (1904)',0,20],
+      ['65d8bb53b3b6e473','HG05A (1918)',2,20],
+      ['290d78a0929aeb56','HG36 (1938)',1,20],
+      ['6f84ebb0783e5cf4','HD30 (1947)',0,20],
+      ['642c8ccfd182a9ce','HD28 (1947)',0,20],
+      ['b3ea98cc8b90497a','HG13 (1954)',0,20],
+      ['037ca05f6a9f87b7','HG41 (1958)',1,20],
+      ['3f51707fd26bb7a3','HD25 (1963)',1,20],
+      ['2817662c503bd457','HE08 (1970)',0,20,true]
+    ]},
+    { name:'Victoria & Early City Plans', layers:[
+      ['59b81de772b9b145','City of Victoria (1889)',1,20],
+      ['7736e94939242aad','Victoria (1889)',1,20],
+      ['63a248e13d15313a','Victoria (1897)',1,20],
+      ['c8b896d71a7bf759','OLD600 1:600 (1922)',0,20],
+      ['d081e553c4657c13','OLD600 1:600 PNG (1922)',0,20]
+    ]},
+    { name:'Aerial Photos (DOP1000)', layers:[
+      ['3aee2d450cac12d9','DOP1000 (1963)',0,20],
+      ['4d3e08d545fcad06','DOP1000 (1976)',0,20]
+    ]},
+    { name:'Urban Town Plans', layers:[
+      ['182a37c51e3119a9','Hong Kong Island (2001)',10,18],
+      ['43896dccb12e469f','Tuen Mun & Yuen Long (1999)',10,18],
+      ['494cdbab074c6e13','Tuen Mun & Yuen Long (2002)',10,18],
+      ['e75c7f75fb8834ff','Tuen Mun & Yuen Long (2004)',10,18],
+      ['cfc72fe760e3bb01','Tuen Mun & Yuen Long (2011)',10,18],
+      ['da4b3c6e428961f1','NT North & Tai Po (2002)',10,18],
+      ['7fb9ad477bf1845d','NT North & Tai Po (2007)',10,18],
+      ['a589b979066b18c2','NT North & Tai Po (2012)',10,18],
+      ['f3e60a5e10b45c22','Sha Tin & Ma On Shan (2001)',10,18],
+      ['fb94f4e2c8951cb7','Sha Tin & Ma On Shan (2007)',10,18],
+      ['f43c05ef27c10d32','Sha Tin & Ma On Shan (2013)',10,18],
+      ['49d7a4eec40cc6bc','Sai Kung & Tseung Kwan O (2003)',10,18],
+      ['5dc2ab8a79ae9080','Sai Kung & Tseung Kwan O (2008)',10,18],
+      ['5d0a118277f7a1eb','Tsuen Wan / Kwai Tsing / Lantau (2002)',10,18],
+      ['a7bf23285897aab2','Tsuen Wan / Kwai Tsing / Lantau (2008)',10,18]
+    ]}
+  ];
+
+  var baseLayers = basemaps.map(function(b, i){
+    return new ol.layer.Tile({
+      source: b.src ? b.src() : null,
+      visible: i === 0,
+      zIndex: 0,
+      properties: { baseId: b.id }
+    });
+  });
+
+  var overlayLayers = [];
+  groups.forEach(function(g){
+    g.layers.forEach(function(l){
+      var id = l[0], title = l[1], minZ = l[2], maxZ = l[3], on = !!l[4];
+      l[4] = on;
+      var layer = new ol.layer.Tile({
+        source: new ol.source.WMTS({
+          url: WMTS_URL,
+          layer: id,
+          matrixSet: 'GoogleMapsCompatible',
+          format: 'image/png',
+          style: 'default',
+          version: '1.0.0',
+          tileGrid: makeWmtsGrid(Math.min(maxZ, 20)),
+          crossOrigin: 'anonymous',
+          attributions: 'hkgeotiles.app'
+        }),
+        visible: on,
+        opacity: 0.85,
+        minZoom: minZ,
+        maxZoom: 22.999,
+        zIndex: 10 + overlayLayers.length,
+        properties: { overlayId: id, title: title }
+      });
+      overlayLayers.push(layer);
+      l[5] = layer;
+    });
+  });
+
+  var map = new ol.Map({
+    target: 'map',
+    layers: baseLayers.concat(overlayLayers),
+    view: new ol.View({
+      center: HK_CENTER,
+      zoom: 11,
+      minZoom: 8,
+      maxZoom: 22,
+      extent: ol.proj.transformExtent([111.5, 20.9, 116.8, 23.9], 'EPSG:4326', 'EPSG:3857')
+    }),
+    controls: ol.control.defaults.defaults().extend([
+      new ol.control.ScaleLine({units:'metric'})
+    ])
+  });
+
+  // ---------- Base map radio UI ----------
+  var bmBox = document.getElementById('basemaps');
+  basemaps.forEach(function(b, i){
+    var lab = document.createElement('label');
+    lab.className = 'row';
+    var inp = document.createElement('input');
+    inp.type = 'radio'; inp.name = 'basemap'; inp.checked = (i === 0);
+    inp.addEventListener('change', function(){
+      baseLayers.forEach(function(bl){ bl.setVisible(bl.get('baseId') === b.id); });
+      map.render();
+    });
+    var sp = document.createElement('span'); sp.textContent = b.name;
+    lab.append(inp, sp);
+    bmBox.append(lab);
+  });
+
+  // ---------- Overlay checkbox UI ----------
+  var groupBox = document.getElementById('overlay-groups');
+  groups.forEach(function(g){
+    var det = document.createElement('details');
+    det.className = 'group';
+    if (g.open) det.open = true;
+    var sum = document.createElement('summary');
+    var sumText = document.createElement('span');
+    sumText.textContent = g.name;
+    var count = document.createElement('span');
+    count.className = 'badge';
+    sum.append(sumText, count);
+    det.append(sum);
+    var items = document.createElement('div');
+    items.className = 'items';
+    g.layers.forEach(function(l){
+      var title = l[1], minZ = l[2], maxZ = l[3], on = !!l[4], layer = l[5];
+      var lab = document.createElement('label');
+      lab.className = 'row';
+      var inp = document.createElement('input');
+      inp.type = 'checkbox'; inp.checked = on;
+      inp.addEventListener('change', function(){
+        layer.setVisible(inp.checked);
+        updateCount();
+      });
+      var sp = document.createElement('span'); sp.textContent = title;
+      var zr = document.createElement('span'); zr.className = 'badge';
+      zr.textContent = 'z' + minZ + '\u2013' + maxZ;
+      lab.append(inp, sp, zr);
+      items.append(lab);
+    });
+    det.append(items);
+    groupBox.append(det);
+    function updateCount(){
+      var n = g.layers.filter(function(l){ return l[5].getVisible(); }).length;
+      count.textContent = n ? n + ' on' : '';
+    }
+    updateCount();
+  });
+
+  // ---------- Opacity ----------
+  var opSlider = document.getElementById('opacity');
+  var opVal = document.getElementById('opacity-val');
+  opSlider.addEventListener('input', function(){
+    var v = opSlider.value / 100;
+    opVal.textContent = opSlider.value + '%';
+    overlayLayers.forEach(function(l){ l.setOpacity(v); });
+  });
+
+  // ---------- Coordinates readout (WGS84 + HK1980 Grid) ----------
+  var coords = document.getElementById('coords');
+  coords.textContent = 'Move cursor over map';
+  map.on('pointermove', function(e){
+    var lonlat = ol.proj.toLonLat(e.coordinate);
+    var hk = ol.proj.transform(e.coordinate, 'EPSG:3857', 'EPSG:2326');
+    coords.textContent =
+      lonlat[0].toFixed(5) + '\u00B0E ' + lonlat[1].toFixed(5) + '\u00B0N' +
+      '  \u00B7  HK1980 ' + Math.round(hk[0]) + 'E ' + Math.round(hk[1]) + 'N';
+  });
+
+  // ---------- Mobile panel toggle ----------
+  document.getElementById('panel-toggle').addEventListener('click', function(){
+    document.body.classList.toggle('panel-open');
+  });
+
+})();
+</script>
+</body>
+</html>

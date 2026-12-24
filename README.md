@@ -1,5 +1,10 @@
 # HKGeotiles Tool
 
+**[Open the live HKGeotiles demo map](https://hkjamesho.github.io/HKGeoTiles-Tool/)**
+
+Browse Hong Kong basemaps, historic survey maps, aerial photography, and urban town
+plans in the browser. The demo uses the public HKGeotiles WMTS service.
+
 HKGeotiles Tool turns Hong Kong Lands Department (LandsD) and local GeoTIFF map
 sources into web map tiles and MBTiles. It is a standalone Rust application: the
 local web interface, command-line tools, GeoTIFF reader, renderer, and MBTiles
