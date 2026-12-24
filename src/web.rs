@@ -280,9 +280,11 @@ async fn public_services(State(app): St, headers: HeaderMap) -> Json<Value> {
                 "id": id,
                 "name": reader.metadata.get("name").map(String::as_str).unwrap_or(id),
                 "xyz": xyz_template(&base, id, reader.format()),
-                "wmts": format!("{base}/geoserver/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER={id}&STYLE=default&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={{TileMatrix}}&TILEROW={{TileRow}}&TILECOL={{TileCol}}&FORMAT=image/png"),
+                "wmts": format!("{base}/geoserver/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER={id}&STYLE=default&TILEMATRIXSET=EPSG:3857&TILEMATRIX={{TileMatrix}}&TILEROW={{TileRow}}&TILECOL={{TileCol}}&FORMAT=image/png"),
                 "wms": wms,
-                "wfs": null
+                "wfs": null,
+                "crs": "EPSG:3857",
+                "projection": "Web Mercator"
             })
         })
         .collect::<Vec<_>>();
@@ -1059,8 +1061,10 @@ fn register(app: &App, p: &Path) -> Result<Value> {
         "xyz": xyz_template("", &id, r.format()),
         "download": format!("/api/outputs/{id}/download"),
         "download_gzip": format!("/api/outputs/{id}/download-gzip"),
-        "wmts": format!("/geoserver/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER={id}&STYLE=default&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={{TileMatrix}}&TILEROW={{TileRow}}&TILECOL={{TileCol}}&FORMAT={wmts_format}"),
+        "wmts": format!("/geoserver/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER={id}&STYLE=default&TILEMATRIXSET=EPSG:3857&TILEMATRIX={{TileMatrix}}&TILEROW={{TileRow}}&TILECOL={{TileCol}}&FORMAT={wmts_format}"),
         "wms": supports_wms(r.format()).then_some("/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap"),
+        "crs": "EPSG:3857",
+        "projection": "Web Mercator",
         "wfs": null,
     }))
 }
@@ -2030,7 +2034,7 @@ fn wmts_capabilities(app: &App, base: &str) -> String {
                 })
                 .unwrap_or_default();
             format!(
-                "<Layer><ows:Title>{}</ows:Title><ows:Identifier>{}</ows:Identifier>{bounds}<Style isDefault=\"true\"><ows:Identifier>default</ows:Identifier></Style><Format>{format}</Format><TileMatrixSetLink><TileMatrixSet>GoogleMapsCompatible</TileMatrixSet><TileMatrixSetLimits>{limits}</TileMatrixSetLimits></TileMatrixSetLink><ResourceURL format=\"{format}\" resourceType=\"tile\" template=\"{base}?SERVICE=WMTS&amp;REQUEST=GetTile&amp;VERSION=1.0.0&amp;LAYER={id}&amp;STYLE=default&amp;TILEMATRIXSET=GoogleMapsCompatible&amp;TILEMATRIX={{TileMatrix}}&amp;TILEROW={{TileRow}}&amp;TILECOL={{TileCol}}&amp;FORMAT={format}\"/></Layer>",
+                "<Layer><ows:Title>{}</ows:Title><ows:Identifier>{}</ows:Identifier>{bounds}<Style isDefault=\"true\"><ows:Identifier>default</ows:Identifier></Style><Format>{format}</Format><TileMatrixSetLink><TileMatrixSet>EPSG:3857</TileMatrixSet><TileMatrixSetLimits>{limits}</TileMatrixSetLimits></TileMatrixSetLink><TileMatrixSetLink><TileMatrixSet>GoogleMapsCompatible</TileMatrixSet><TileMatrixSetLimits>{limits}</TileMatrixSetLimits></TileMatrixSetLink><ResourceURL format=\"{format}\" resourceType=\"tile\" template=\"{base}?SERVICE=WMTS&amp;REQUEST=GetTile&amp;VERSION=1.0.0&amp;LAYER={id}&amp;STYLE=default&amp;TILEMATRIXSET=EPSG:3857&amp;TILEMATRIX={{TileMatrix}}&amp;TILEROW={{TileRow}}&amp;TILECOL={{TileCol}}&amp;FORMAT={format}\"/></Layer>",
                 xml_escape(name),
                 xml_escape(id),
                 id = xml_escape(id),
@@ -2046,8 +2050,10 @@ fn wmts_capabilities(app: &App, base: &str) -> String {
             )
         })
         .collect::<String>();
+    let matrix_set =
+        format!("<ows:SupportedCRS>urn:ogc:def:crs:EPSG::3857</ows:SupportedCRS>{matrices}");
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Capabilities xmlns=\"http://www.opengis.net/wmts/1.0\" xmlns:ows=\"http://www.opengis.net/ows/1.1\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" version=\"1.0.0\"><ows:ServiceIdentification><ows:Title>HKGeotiles WMTS</ows:Title><ows:ServiceType>OGC WMTS</ows:ServiceType><ows:ServiceTypeVersion>1.0.0</ows:ServiceTypeVersion></ows:ServiceIdentification><ows:OperationsMetadata><ows:Operation name=\"GetCapabilities\"><ows:DCP><ows:HTTP><ows:Get xlink:href=\"{base}\"/></ows:HTTP></ows:DCP></ows:Operation><ows:Operation name=\"GetTile\"><ows:DCP><ows:HTTP><ows:Get xlink:href=\"{base}\"/></ows:HTTP></ows:DCP></ows:Operation></ows:OperationsMetadata><Contents>{layers}<TileMatrixSet><ows:Title>Google Maps Compatible</ows:Title><ows:Identifier>GoogleMapsCompatible</ows:Identifier><ows:SupportedCRS>urn:ogc:def:crs:EPSG::3857</ows:SupportedCRS>{matrices}</TileMatrixSet></Contents></Capabilities>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Capabilities xmlns=\"http://www.opengis.net/wmts/1.0\" xmlns:ows=\"http://www.opengis.net/ows/1.1\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" version=\"1.0.0\"><ows:ServiceIdentification><ows:Title>HKGeotiles WMTS</ows:Title><ows:ServiceType>OGC WMTS</ows:ServiceType><ows:ServiceTypeVersion>1.0.0</ows:ServiceTypeVersion></ows:ServiceIdentification><ows:OperationsMetadata><ows:Operation name=\"GetCapabilities\"><ows:DCP><ows:HTTP><ows:Get xlink:href=\"{base}\"/></ows:HTTP></ows:DCP></ows:Operation><ows:Operation name=\"GetTile\"><ows:DCP><ows:HTTP><ows:Get xlink:href=\"{base}\"/></ows:HTTP></ows:DCP></ows:Operation></ows:OperationsMetadata><Contents>{layers}<TileMatrixSet><ows:Title>Web Mercator (EPSG:3857)</ows:Title><ows:Identifier>EPSG:3857</ows:Identifier>{matrix_set}</TileMatrixSet><TileMatrixSet><ows:Title>Google Maps Compatible</ows:Title><ows:Identifier>GoogleMapsCompatible</ows:Identifier>{matrix_set}</TileMatrixSet></Contents></Capabilities>"
     )
 }
 
@@ -2081,8 +2087,9 @@ async fn wmts(
     drop_removed_published(&app);
     if !request.eq_ignore_ascii_case("GetTile")
         || query_value(&query, "SERVICE").is_some_and(|s| !s.eq_ignore_ascii_case("WMTS"))
-        || query_value(&query, "TILEMATRIXSET")
-            .is_some_and(|s| !s.eq_ignore_ascii_case("GoogleMapsCompatible"))
+        || query_value(&query, "TILEMATRIXSET").is_some_and(|s| {
+            !s.eq_ignore_ascii_case("GoogleMapsCompatible") && !s.eq_ignore_ascii_case("EPSG:3857")
+        })
     {
         return (StatusCode::BAD_REQUEST, "unsupported WMTS request").into_response();
     }
@@ -3052,7 +3059,10 @@ mod tests {
         let capabilities = axum::body::to_bytes(capabilities.into_body(), usize::MAX)
             .await
             .unwrap();
-        assert!(String::from_utf8_lossy(&capabilities).contains(&id));
+        let capabilities = String::from_utf8_lossy(&capabilities);
+        assert!(capabilities.contains(&id));
+        assert!(capabilities.contains("<ows:Identifier>EPSG:3857</ows:Identifier>"));
+        assert!(capabilities.contains("Web Mercator (EPSG:3857)"));
 
         let tile = wmts(
             State(app.clone()),
@@ -3060,7 +3070,7 @@ mod tests {
                 ("SERVICE".into(), "WMTS".into()),
                 ("REQUEST".into(), "GetTile".into()),
                 ("LAYER".into(), id.clone()),
-                ("TILEMATRIXSET".into(), "GoogleMapsCompatible".into()),
+                ("TILEMATRIXSET".into(), "EPSG:3857".into()),
                 ("TILEMATRIX".into(), "0".into()),
                 ("TILEROW".into(), "0".into()),
                 ("TILECOL".into(), "0".into()),
@@ -3178,6 +3188,14 @@ mod tests {
         assert!(layer["xyz"].as_str().unwrap().ends_with(".png"));
         assert!(layer["wms"].as_str().unwrap().contains("FORMAT=image/png"));
         assert!(layer["wmts"].as_str().unwrap().contains("FORMAT=image/png"));
+        assert!(
+            layer["wmts"]
+                .as_str()
+                .unwrap()
+                .contains("TILEMATRIXSET=EPSG:3857")
+        );
+        assert_eq!(layer["crs"], "EPSG:3857");
+        assert_eq!(layer["projection"], "Web Mercator");
         for protocol in ["xyz", "wmts", "wms"] {
             let endpoint = layer[protocol].as_str().unwrap();
             assert!(endpoint.starts_with("https://maps.example/"));

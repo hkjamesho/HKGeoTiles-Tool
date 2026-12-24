@@ -802,6 +802,14 @@ function renderServiceLayers(outputs) {
     row.append(title);
     serviceEndpoint(row, 'XYZ', output.xyz);
     serviceEndpoint(row, 'WMTS', output.wmts);
+    const crs = document.createElement('div');
+    crs.className = 'service-endpoint';
+    const crsLabel = document.createElement('b');
+    crsLabel.textContent = 'CRS';
+    const crsValue = document.createElement('span');
+    crsValue.textContent = 'Web Mercator · EPSG:3857';
+    crs.append(crsLabel, crsValue);
+    row.append(crs);
     const imageFormat = String(output.metadata?.format || 'png').toLowerCase();
     const wmsFormat = imageFormat === 'jpg' || imageFormat === 'jpeg' ? 'image/jpeg' : 'image/png';
     const wms = output.wms ? output.wms + `&LAYERS=${encodeURIComponent(output.id)}&CRS=EPSG:3857&BBOX=-20037508,-20037508,20037508,20037508&WIDTH=512&HEIGHT=512&FORMAT=${encodeURIComponent(wmsFormat)}` : null;
