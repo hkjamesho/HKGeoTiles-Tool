@@ -46,6 +46,9 @@ enum Cmd {
         /// run | pack | quality | refresh | preview
         #[arg(long, default_value = "run")]
         action: String,
+        /// Override the config's tile worker count for this run.
+        #[arg(long)]
+        tile_workers: Option<usize>,
     },
     /// Pack an existing XYZ folder into MBTiles.
     Pack {
@@ -91,8 +94,15 @@ fn main() -> Result<()> {
                 public,
             )
         }
-        Cmd::Run { config, action } => {
-            let c: sources::Config = serde_json::from_slice(&std::fs::read(&config)?)?;
+        Cmd::Run {
+            config,
+            action,
+            tile_workers,
+        } => {
+            let mut c: sources::Config = serde_json::from_slice(&std::fs::read(&config)?)?;
+            if let Some(workers) = tile_workers {
+                c.tile_workers = workers;
+            }
             let ctx = jobs::Ctx::detached();
             let msg = match action.as_str() {
                 "run" => sources::run(&c, &ctx)?,

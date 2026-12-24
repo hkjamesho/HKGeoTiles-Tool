@@ -2,12 +2,53 @@
 	"version": "2.0.0",
 	"tasks": [
 		{
-			"label": "Run HKGeotiles server",
+			"label": "Make tiles (many workers)",
+			"type": "shell",
+			"command": "cargo run --release -- run --config \"${input:tileJobConfig}\" --tile-workers ${input:tileWorkers}",
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Tiles service (many workers)",
 			"type": "shell",
 			"command": "cargo run --release -- serve --no-browser",
+			"options": {
+				"env": {
+					"TOKIO_WORKER_THREADS": "${input:serviceWorkers}"
+				}
+			},
 			"isBackground": true,
 			"problemMatcher": [],
 			"group": "build"
+		},
+		{
+			"label": "Make tiles + tiles service (multi-task)",
+			"dependsOn": [
+				"Make tiles (many workers)",
+				"Tiles service (many workers)"
+			],
+			"dependsOrder": "parallel",
+			"problemMatcher": []
+		}
+	],
+	"inputs": [
+		{
+			"id": "tileJobConfig",
+			"type": "promptString",
+			"description": "Path to the exported tile job JSON config",
+			"default": "${workspaceFolder}/tile-job.json"
+		},
+		{
+			"id": "tileWorkers",
+			"type": "promptString",
+			"description": "Tile rendering workers",
+			"default": "16"
+		},
+		{
+			"id": "serviceWorkers",
+			"type": "promptString",
+			"description": "Tile service workers",
+			"default": "16"
 		}
 	]
 }
