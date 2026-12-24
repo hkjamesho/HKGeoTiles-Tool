@@ -162,6 +162,7 @@ async fn guard(State(app): St, req: Request, next: Next) -> Response {
 pub fn router(app: Arc<App>) -> Router {
     Router::new()
         .route("/", get(index))
+        .route("/demo", get(demo))
         .route("/health", get(health))
         .route("/public/services", get(public_services))
         .route("/tool", get(tool))
@@ -234,6 +235,14 @@ async fn index() -> Response {
         HeaderValue::from_static("default-src 'self'; img-src 'self' data: blob: https:; connect-src 'self' https:; worker-src blob:; style-src 'self' 'unsafe-inline'; script-src 'self'"),
     );
     r
+}
+
+async fn demo() -> Response {
+    (
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        include_str!("../docs/index.html"),
+    )
+        .into_response()
 }
 
 async fn health() -> &'static str {
