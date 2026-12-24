@@ -192,7 +192,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/manage/purge", post(manage_purge))
         .route("/api/manage/empty-trash", post(manage_empty_trash))
         .route("/api/upload/mbtiles", post(upload_mbtiles))
-        .route("/api/upload/gzip", post(upload_gzip))
+        .route("/api/upload/gzip", post(upload_archive))
+        .route("/api/upload/zip", post(upload_archive))
         .route("/api/open", post(open_path))
         .route("/api/crop/preview", post(crop_preview))
         .route("/api/crop/suggest", post(crop_suggest))
@@ -1771,19 +1772,29 @@ async fn upload_mbtiles(
     Ok(Json(result?))
 }
 
-async fn upload_gzip(
+async fn upload_archive(
     State(app): St,
     Query(query): Query<UploadQuery>,
     headers: HeaderMap,
     body: Body,
 ) -> ApiResult {
     let name = upload_name(&query.name)?;
-    if !name.to_ascii_lowercase().ends_with(".gz") {
-        return Err(anyhow!("只接受 .gz 壓縮檔").into());
+    let lower_name = name.to_ascii_lowercase();
+    let is_zip = lower_name.ends_with(".zip");
+    if !lower_name.ends_with(".gz") && !is_zip {
+        return Err(anyhow!("只接受 .gz 或 .zip 壓縮檔").into());
     }
-    let (folder, decoded_name, is_tar) = gzip_destination(&name);
-    if folder.is_empty() || decoded_name.is_empty() {
-        return Err(anyhow!("GZIP 檔名無效").into());
+    let (folder, decoded_name, is_tar) = if is_zip {
+        (
+            name[..name.len().saturating_sub(4)].to_string(),
+            String::new(),
+            false,
+        )
+    } else {
+        gzip_destination(&name)
+    };
+    if folder.is_empty() || (!is_zip && decoded_name.is_empty()) {
+        return Err(anyhow!("壓縮檔名稱無效").into());
     }
     let local = app
         .work_dir
@@ -1804,55 +1815,97 @@ async fn upload_gzip(
     let cleanup_upload_dir = upload_dir.clone();
     let result = blocking(move || {
         use std::io::Read;
-        let input = std::fs::File::open(&compressed)?;
-        let mut decoder = flate2::read::GzDecoder::new(input);
-        let decoded_path = upload_dir.join(if is_tar {
-            ".payload.tar"
-        } else {
-            decoded_name.as_str()
-        });
-        let mut writer = std::fs::File::create(&decoded_path)?;
-        let mut limited = decoder
-            .by_ref()
-            .take(MAX_GZIP_EXTRACT_BYTES.saturating_add(1));
-        let size = std::io::copy(&mut limited, &mut writer)?;
-        writer.sync_all()?;
-        if size > MAX_GZIP_EXTRACT_BYTES {
-            bail!("解壓內容超過 64 GiB 上限");
-        }
-        if is_tar {
-            drop(writer);
-            let mut archive = tar::Archive::new(std::fs::File::open(&decoded_path)?);
-            for entry in archive.entries()? {
-                let mut entry = entry?;
-                let entry_type = entry.header().entry_type();
-                if !entry_type.is_file() && !entry_type.is_dir() {
-                    bail!("TAR 只允許一般檔案和資料夾");
+        let size = if is_zip {
+            let mut archive = zip::ZipArchive::new(std::fs::File::open(&compressed)?)?;
+            let mut extracted_size = 0u64;
+            for index in 0..archive.len() {
+                let mut entry = archive.by_index(index)?;
+                let relative = entry
+                    .enclosed_name()
+                    .ok_or_else(|| anyhow!("ZIP 包含不安全路徑：{}", entry.name()))?
+                    .to_path_buf();
+                if relative.as_os_str().is_empty() {
+                    bail!("ZIP 包含空白路徑");
                 }
-                let path = entry.path()?;
-                if path.is_absolute()
-                    || path.components().any(|component| {
-                        matches!(
-                            component,
-                            std::path::Component::ParentDir
-                                | std::path::Component::RootDir
-                                | std::path::Component::Prefix(_)
-                        )
-                    })
-                {
-                    bail!("TAR 包含不安全路徑：{}", path.display());
+                let destination = upload_dir.join(relative);
+                if entry.is_dir() {
+                    std::fs::create_dir_all(&destination)?;
+                    continue;
                 }
-                entry.unpack_in(&upload_dir)?;
+                if !entry.is_file() {
+                    bail!("ZIP 只允許一般檔案和資料夾：{}", entry.name());
+                }
+                if let Some(parent) = destination.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                let remaining = MAX_GZIP_EXTRACT_BYTES
+                    .saturating_sub(extracted_size)
+                    .saturating_add(1);
+                let copied = std::io::copy(
+                    &mut entry.by_ref().take(remaining),
+                    &mut std::fs::File::options()
+                        .write(true)
+                        .create_new(true)
+                        .open(&destination)?,
+                )?;
+                extracted_size = extracted_size.saturating_add(copied);
+                if extracted_size > MAX_GZIP_EXTRACT_BYTES {
+                    bail!("解壓內容超過 64 GiB 上限");
+                }
             }
-            std::fs::remove_file(&decoded_path)?;
-        }
+            extracted_size
+        } else {
+            let input = std::fs::File::open(&compressed)?;
+            let mut decoder = flate2::read::GzDecoder::new(input);
+            let decoded_path = upload_dir.join(if is_tar {
+                ".payload.tar"
+            } else {
+                decoded_name.as_str()
+            });
+            let mut writer = std::fs::File::create(&decoded_path)?;
+            let mut limited = decoder
+                .by_ref()
+                .take(MAX_GZIP_EXTRACT_BYTES.saturating_add(1));
+            let decoded_size = std::io::copy(&mut limited, &mut writer)?;
+            writer.sync_all()?;
+            if decoded_size > MAX_GZIP_EXTRACT_BYTES {
+                bail!("解壓內容超過 64 GiB 上限");
+            }
+            if is_tar {
+                drop(writer);
+                let mut archive = tar::Archive::new(std::fs::File::open(&decoded_path)?);
+                for entry in archive.entries()? {
+                    let mut entry = entry?;
+                    let entry_type = entry.header().entry_type();
+                    if !entry_type.is_file() && !entry_type.is_dir() {
+                        bail!("TAR 只允許一般檔案和資料夾");
+                    }
+                    let path = entry.path()?;
+                    if path.is_absolute()
+                        || path.components().any(|component| {
+                            matches!(
+                                component,
+                                std::path::Component::ParentDir
+                                    | std::path::Component::RootDir
+                                    | std::path::Component::Prefix(_)
+                            )
+                        })
+                    {
+                        bail!("TAR 包含不安全路徑：{}", path.display());
+                    }
+                    entry.unpack_in(&upload_dir)?;
+                }
+                std::fs::remove_file(&decoded_path)?;
+            }
+            decoded_size
+        };
         std::fs::remove_file(&compressed)?;
         std::fs::rename(&upload_dir, &target_dir)?;
         Ok(json!({
             "ok": true,
             "folder": target_dir.display().to_string(),
-            "file": if is_tar { Value::Null } else { json!(target_dir.join(decoded_name).display().to_string()) },
-            "archive": is_tar,
+            "file": if is_tar || is_zip { Value::Null } else { json!(target_dir.join(decoded_name).display().to_string()) },
+            "archive": is_tar || is_zip,
             "compressed_size": compressed_size,
             "size": size
         }))
@@ -2887,7 +2940,7 @@ mod tests {
         use std::io::Write;
         encoder.write_all(b"decompressed local data").unwrap();
         let compressed = encoder.finish().unwrap();
-        let Json(extracted) = upload_gzip(
+        let Json(extracted) = upload_archive(
             State(app),
             Query(UploadQuery {
                 name: "cache.mbtiles.gz".into(),
@@ -2939,7 +2992,7 @@ mod tests {
         let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
         use std::io::Write;
         encoder.write_all(&tar_bytes).unwrap();
-        let Json(uploaded) = upload_gzip(
+        let Json(uploaded) = upload_archive(
             State(app),
             Query(UploadQuery {
                 name: "bundle.tar.gz".into(),
@@ -2953,6 +3006,51 @@ mod tests {
         assert_eq!(
             std::fs::read(temp.path().join("local/bundle/nested/example.txt")).unwrap(),
             b"nested archive content"
+        );
+        assert!(uploaded["file"].is_null());
+    }
+
+    #[tokio::test]
+    async fn uploads_and_extracts_zip_into_local_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let app = Arc::new(App {
+            jobs: Jobs::default(),
+            token: new_token(),
+            lan: true,
+            port: 8765,
+            tiles: Mutex::default(),
+            tile_cache: Mutex::default(),
+            admin_hash: None,
+            admin_fold_hash: None,
+            sessions: Mutex::default(),
+            work_dir: temp.path().join("HK-Geotiles-Output"),
+        });
+        let mut archive = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        use std::io::Write;
+        archive
+            .start_file(
+                "nested/example.txt",
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+        archive.write_all(b"zip archive content").unwrap();
+        let zip_bytes = archive.finish().unwrap().into_inner();
+
+        let Json(uploaded) = upload_archive(
+            State(app),
+            Query(UploadQuery {
+                name: "bundle.zip".into(),
+            }),
+            HeaderMap::new(),
+            Body::from(zip_bytes),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(uploaded["archive"], true);
+        assert_eq!(
+            std::fs::read(temp.path().join("local/bundle/nested/example.txt")).unwrap(),
+            b"zip archive content"
         );
         assert!(uploaded["file"].is_null());
     }

@@ -278,14 +278,16 @@
   <section class="pane" data-pane="tools">
     <details class="file-upload" open>
       <summary data-t="上傳檔案到 Railway|Upload files to Railway"></summary>
-      <p class="hint" data-t="MBTiles 會核對後移入 publish 並立即發布。GZIP／TAR.GZ 會上傳至 /private/local，解壓到同名資料夾。單檔上限 32 GiB。|MBTiles are verified, moved to publish, and published immediately. GZIP/TAR.GZ files are uploaded to /private/local and extracted into a named folder. Limit: 32 GiB per file."></p>
+      <p class="hint" data-t="MBTiles 會核對後移入 publish 並立即發布。GZIP／TAR.GZ／ZIP 會上傳至 /private/local，解壓到同名資料夾。單檔上限 32 GiB。|MBTiles are verified, moved to publish, and published immediately. GZIP/TAR.GZ/ZIP files are uploaded to /private/local and extracted into a named folder. Limit: 32 GiB per file."></p>
       <div class="btns">
         <button type="button" id="upload-mbtiles" data-t="上傳 MBTiles 到 Publish|Upload MBTiles to Publish"></button>
         <button type="button" class="ghost" id="upload-gzip" data-t="上傳 GZIP 到 /private/local|Upload GZIP to /private/local"></button>
+        <button type="button" class="ghost" id="upload-zip" data-t="上傳 ZIP 到 /private/local|Upload ZIP to /private/local"></button>
       </div>
       <div id="upload-status" class="hint" aria-live="polite"></div>
       <input type="file" id="upload-mbtiles-file" accept=".mbtiles,application/vnd.sqlite3" hidden>
       <input type="file" id="upload-gzip-file" accept=".gz,application/gzip" hidden>
+      <input type="file" id="upload-zip-file" accept=".zip,application/zip" hidden>
     </details>
 
     <details class="file-manager" open>

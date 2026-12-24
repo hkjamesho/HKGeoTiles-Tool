@@ -740,8 +740,8 @@ async function uploadFile(endpoint, file) {
   return result;
 }
 
-async function pickAndUpload(endpoint, accept) {
-  const input = accept === 'mbtiles' ? $('#upload-mbtiles-file') : $('#upload-gzip-file');
+async function pickAndUpload(endpoint, inputSelector) {
+  const input = $(inputSelector);
   const file = await new Promise(resolve => {
     input.value = '';
     input.onchange = () => resolve(input.files?.[0] || null);
@@ -751,7 +751,7 @@ async function pickAndUpload(endpoint, accept) {
   const panel = input.closest('.file-upload');
   const status = $('#upload-status');
   panel.setAttribute('aria-busy', 'true');
-  $$('#upload-mbtiles, #upload-gzip').forEach(button => { button.disabled = true; });
+  $$('#upload-mbtiles, #upload-gzip, #upload-zip').forEach(button => { button.disabled = true; });
   status.textContent = t(`正在上傳 ${file.name}…`, `Uploading ${file.name}…`);
   try {
     const result = await uploadFile(endpoint, file);
@@ -763,7 +763,7 @@ async function pickAndUpload(endpoint, accept) {
     toast(t('上傳完成', 'Upload complete'));
   } finally {
     panel.removeAttribute('aria-busy');
-    $$('#upload-mbtiles, #upload-gzip').forEach(button => { button.disabled = false; });
+    $$('#upload-mbtiles, #upload-gzip, #upload-zip').forEach(button => { button.disabled = false; });
   }
 }
 
@@ -1249,8 +1249,9 @@ async function bootWorkspace() {
   $('#refresh-index').onclick = guard(() => runAction('refresh'));
   $('#local-scan').onclick = guard(localScan);
   $('#outputs-refresh').onclick = guard(loadOutputs);
-  $('#upload-mbtiles').onclick = guard(() => pickAndUpload('/api/upload/mbtiles', 'mbtiles'));
-  $('#upload-gzip').onclick = guard(() => pickAndUpload('/api/upload/gzip', 'gzip'));
+  $('#upload-mbtiles').onclick = guard(() => pickAndUpload('/api/upload/mbtiles', '#upload-mbtiles-file'));
+  $('#upload-gzip').onclick = guard(() => pickAndUpload('/api/upload/gzip', '#upload-gzip-file'));
+  $('#upload-zip').onclick = guard(() => pickAndUpload('/api/upload/zip', '#upload-zip-file'));
   $('#manage-dir').value = S.cfg.work;
   $('#manage-dir').addEventListener('change', guard(() => loadManagedFiles()));
   $('#manage-refresh').onclick = guard(() => loadManagedFiles());
