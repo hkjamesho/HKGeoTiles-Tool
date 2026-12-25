@@ -1,6 +1,9 @@
 # HKGeotiles Tool
+**[Open the live HKGeotiles server](https://hkgeotiles.app)**
 
 **[Open the live HKGeotiles demo map](https://hkgeotiles.app/demo)**
+
+
 
 Browse Hong Kong basemaps, historic survey maps, aerial photography, and urban town
 plans in the browser. The demo uses the public HKGeotiles WMTS service.
