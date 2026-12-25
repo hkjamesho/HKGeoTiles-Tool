@@ -48,6 +48,8 @@
   .slider-row label{font-size:13px;flex:0 0 auto;color:var(--secondary);min-width:74px}
   input[type=range]{flex:1;accent-color:var(--accent)}
   .slider-val{font-size:12px;color:var(--secondary);min-width:36px;text-align:right}
+  .catalogue-status{font-size:12px;color:var(--secondary);line-height:1.45;margin:8px 0}
+  .catalogue-status button{font:inherit;color:var(--accent);background:none;border:0;padding:4px;cursor:pointer;text-decoration:underline}
   #map{flex:1;min-width:0}
   #panel-toggle{
     display:none;position:absolute;top:12px;left:12px;z-index:40;border:1px solid var(--border);
@@ -63,6 +65,7 @@
     #panel{position:absolute;inset:0 auto 0 0;z-index:30;transform:translateX(-100%);transition:transform .2s;box-shadow:0 4px 12px rgba(0,0,0,.08)}
     body.panel-open #panel{transform:none}
     #panel-toggle{display:block}
+    body.panel-open #panel-toggle{left:auto;right:8px}
     header p{display:none}
   }
 </style>
@@ -85,6 +88,7 @@
         <input type="range" id="opacity" min="0" max="100" value="85">
         <span class="slider-val" id="opacity-val">85%</span>
       </div>
+      <p class="catalogue-status"><span id="catalogue-status" role="status" aria-live="polite">Checking for new layers…</span> <button type="button" id="refresh-layers">Refresh</button></p>
       <div id="overlay-groups" style="margin-top:8px"></div>
       <p style="font-size:12px;color:var(--secondary);line-height:1.5;margin-top:14px">
         Tile layers served by <a href="https://hkgeotiles.app" target="_blank" rel="noopener">hkgeotiles.app</a> GeoServer (WMTS).
@@ -188,33 +192,24 @@
   });
 
   var overlayLayers = [];
-  groups.forEach(function(g){
-    g.layers.forEach(function(l){
-      var id = l[0], title = l[1], minZ = l[2], maxZ = l[3], on = !!l[4];
-      l[4] = on;
-      var layer = new ol.layer.Tile({
-        source: new ol.source.WMTS({
-          url: WMTS_URL,
-          layer: id,
-          matrixSet: 'GoogleMapsCompatible',
-          format: 'image/png',
-          style: 'default',
-          version: '1.0.0',
-          tileGrid: makeWmtsGrid(Math.min(maxZ, 20)),
-          crossOrigin: 'anonymous',
-          attributions: 'hkgeotiles.app'
-        }),
-        visible: on,
-        opacity: 0.85,
-        minZoom: minZ,
-        maxZoom: 22.999,
-        zIndex: 10 + overlayLayers.length,
-        properties: { overlayId: id, title: title }
-      });
-      overlayLayers.push(layer);
-      l[5] = layer;
+  function createOverlay(l){
+    var id = l[0], title = l[1], minZ = l[2], maxZ = l[3], on = !!l[4];
+    var layer = new ol.layer.Tile({
+      source: new ol.source.WMTS({
+        url: WMTS_URL, layer: id, matrixSet: 'GoogleMapsCompatible',
+        format: 'image/png', style: 'default', version: '1.0.0',
+        tileGrid: makeWmtsGrid(maxZ), crossOrigin: 'anonymous',
+        attributions: 'hkgeotiles.app'
+      }),
+      visible: on, opacity: Number(document.getElementById('opacity').value) / 100,
+      minZoom: minZ, maxZoom: 22.999, zIndex: 10 + overlayLayers.length,
+      properties: { overlayId: id, title: title }
     });
-  });
+    overlayLayers.push(layer);
+    l[5] = layer;
+    return layer;
+  }
+  groups.forEach(function(g){ g.layers.forEach(createOverlay); });
 
   var map = new ol.Map({
     target: 'map',
@@ -249,10 +244,14 @@
 
   // ---------- Overlay checkbox UI ----------
   var groupBox = document.getElementById('overlay-groups');
-  groups.forEach(function(g){
+  function renderGroups(){
+    var openNames = new Set(Array.from(groupBox.querySelectorAll('details[open]')).map(function(d){return d.dataset.group;}));
+    var firstRender = !groupBox.children.length;
+    groupBox.textContent = '';
+    groups.forEach(function(g){
     var det = document.createElement('details');
-    det.className = 'group';
-    if (g.open) det.open = true;
+    det.className = 'group'; det.dataset.group = g.name;
+    if ((firstRender && g.open) || openNames.has(g.name)) det.open = true;
     var sum = document.createElement('summary');
     var sumText = document.createElement('span');
     sumText.textContent = g.name;
@@ -263,7 +262,7 @@
     var items = document.createElement('div');
     items.className = 'items';
     g.layers.forEach(function(l){
-      var title = l[1], minZ = l[2], maxZ = l[3], on = !!l[4], layer = l[5];
+      var title = l[1], minZ = l[2], maxZ = l[3], layer = l[5], on = layer.getVisible();
       var lab = document.createElement('label');
       lab.className = 'row';
       var inp = document.createElement('input');
@@ -285,7 +284,74 @@
       count.textContent = n ? n + ' on' : '';
     }
     updateCount();
-  });
+    });
+  }
+  renderGroups();
+
+  // Keep the curated catalogue available offline, then append newly published
+  // compatible layers by their unique WMTS identifiers.
+  var status = document.getElementById('catalogue-status');
+  var refresh = document.getElementById('refresh-layers');
+  function direct(node, name){ return Array.from(node.children).filter(function(c){return c.localName === name;}); }
+  function text(node, name){ var n = direct(node, name)[0]; return n ? n.textContent.trim() : ''; }
+  function classify(title){
+    if (/^(?:WebP|PNG)-HIST-/i.test(title)) return 'Historic Survey Maps';
+    if (/^(?:WebP|PNG)-UrbanTown-/i.test(title)) return 'Urban Town Plans';
+    if (/^(?:WebP|PNG)-DOP1000-/i.test(title)) return 'Aerial Photos (DOP1000)';
+    if (/^(?:WebP|PNG)-DOP5000-/i.test(title)) return 'Aerial Photos (DOP5000)';
+    if (/^(?:WebP|PNG)-(?:City.of.Victoria|HM-Victoria|OLD600|HH45)/i.test(title)) return 'Victoria & Early City Plans';
+    return 'Other layers';
+  }
+  function friendlyTitle(title){
+    return title.replace(/^(?:WebP|PNG)-/i, '').replace(/-Z\d+-Z\d+$/i, '')
+      .replace(/^(?:HIST|UrbanTown)-/i, '').replace(/_/g, ' ').replace(/-+/g, ' ')
+      .replace(/\s+/g, ' ').trim().replace(/\s((?:18|19|20)\d{2}[A-Za-z]?)$/, ' ($1)') || title;
+  }
+  async function refreshCatalogue(){
+    refresh.disabled = true;
+    status.textContent = 'Checking for new layers…';
+    try {
+      var response = await fetch(WMTS_URL + '?SERVICE=WMTS&REQUEST=GetCapabilities', {cache:'no-store'});
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      var xml = new DOMParser().parseFromString(await response.text(), 'application/xml');
+      if (xml.querySelector('parsererror')) throw new Error('Invalid capabilities');
+      var contents = Array.from(xml.getElementsByTagNameNS('*','Contents'))[0];
+      if (!contents) throw new Error('Missing catalogue');
+      var known = new Set(overlayLayers.map(function(l){return l.get('overlayId');}));
+      var added = 0;
+      direct(contents,'Layer').forEach(function(entry){
+        var id = text(entry,'Identifier'), title = text(entry,'Title');
+        if (!id || !title || known.has(id)) return;
+        var link = direct(entry,'TileMatrixSetLink').find(function(n){return text(n,'TileMatrixSet') === 'GoogleMapsCompatible';});
+        if (!link || !direct(entry,'Format').some(function(n){return n.textContent.trim() === 'image/png';}) ||
+            !direct(entry,'Style').some(function(n){return text(n,'Identifier') === 'default';})) return;
+        var limits = direct(link,'TileMatrixSetLimits')[0];
+        var levels = limits ? direct(limits,'TileMatrixLimits').map(function(n){return text(n,'TileMatrix');}).filter(function(z){return /^\d+$/.test(z);}).map(Number) : [];
+        if (!levels.length) {
+          var matrixSet = direct(contents,'TileMatrixSet').find(function(n){ return text(n,'Identifier') === 'GoogleMapsCompatible'; });
+          levels = matrixSet ? direct(matrixSet,'TileMatrix').map(function(n){return text(n,'Identifier');}).filter(function(z){return /^\d+$/.test(z);}).map(Number) : [];
+        }
+        // Unsupported matrix identifiers are skipped rather than guessed.
+        if (!levels.length) return;
+        var minZ = Math.min.apply(null,levels), maxZ = Math.max.apply(null,levels);
+        if (minZ < 0 || maxZ > 30) return;
+        var groupName = classify(title);
+        var group = groups.find(function(g){return g.name === groupName;});
+        if (!group){ group = {name:groupName, layers:[]}; groups.push(group); }
+        var row = [id, friendlyTitle(title), minZ, maxZ, false];
+        group.layers.push(row);
+        map.addLayer(createOverlay(row));
+        known.add(id); added++;
+      });
+      if (added) renderGroups();
+      status.textContent = added ? 'Added ' + added + ' new layer' + (added === 1 ? '' : 's') + '.' : 'Layer list is up to date.';
+    } catch (err) {
+      status.textContent = 'Could not check for new layers. Existing layers are still available.';
+      console.warn('WMTS catalogue refresh failed:', err);
+    } finally { refresh.disabled = false; }
+  }
+  refresh.addEventListener('click', refreshCatalogue);
+  refreshCatalogue();
 
   // ---------- Opacity ----------
   var opSlider = document.getElementById('opacity');
