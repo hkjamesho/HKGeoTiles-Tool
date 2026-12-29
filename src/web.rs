@@ -280,7 +280,7 @@ async fn public_services(State(app): St, headers: HeaderMap) -> Json<Value> {
                 "filename": metadata["filename"].clone(),
                 "features": metadata["features"].clone(),
                 "size": metadata["size"].clone(),
-                "wfs": format!("{base}/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=hkgeotiles:uploaded_features&COLLECTION={id}&OUTPUTFORMAT=application/geo%2Bjson"),
+                "wfs": format!("{base}/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=hkgeotiles:collection_{id}&OUTPUTFORMAT=application/geo%2Bjson"),
                 "crs": "OGC:CRS84",
                 "projection": "WGS 84"
             }))
@@ -1859,7 +1859,7 @@ fn geojson_collection_path(work_dir: &Path, path: &Path) -> Result<Value> {
         "path": path.display().to_string(),
         "features": count,
         "size": bytes.len(),
-        "wfs": format!("/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=hkgeotiles:uploaded_features&COLLECTION={id}&OUTPUTFORMAT=application/geo%2Bjson"),
+        "wfs": format!("/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=hkgeotiles:collection_{id}&OUTPUTFORMAT=application/geo%2Bjson"),
         "download": format!("/api/wfs/collections/{id}/download"),
         "work": work_dir.display().to_string(),
     }))
@@ -2625,10 +2625,31 @@ async fn wms(
         .into_response()
 }
 
-fn wfs_capabilities(base: &str) -> String {
+fn wfs_capabilities(base: &str, work_dir: &Path) -> String {
+    let collections = geojson_collection_files(work_dir)
+        .iter()
+        .filter_map(|path| geojson_collection_path(work_dir, path).ok())
+        .map(|collection| {
+            let id = collection["id"].as_str().unwrap_or_default();
+            let title = collection["name"].as_str().unwrap_or(id);
+            format!(
+                "<wfs:FeatureType><wfs:Name>hkgeotiles:collection_{id}</wfs:Name><wfs:Title>{}</wfs:Title><wfs:DefaultCRS>urn:ogc:def:crs:OGC:1.3:CRS84</wfs:DefaultCRS></wfs:FeatureType>",
+                xml_escape(title)
+            )
+        })
+        .collect::<String>();
     format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?><wfs:WFS_Capabilities xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:ows="http://www.opengis.net/ows/1.1" xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:xlink="http://www.w3.org/1999/xlink" version="2.0.0"><ows:ServiceIdentification><ows:Title>HKGeotiles WFS</ows:Title><ows:ServiceType>WFS</ows:ServiceType><ows:ServiceTypeVersion>2.0.0</ows:ServiceTypeVersion></ows:ServiceIdentification><ows:OperationsMetadata><ows:Operation name="GetCapabilities"><ows:DCP><ows:HTTP><ows:Get xlink:href="{base}"/></ows:HTTP></ows:DCP></ows:Operation><ows:Operation name="DescribeFeatureType"><ows:DCP><ows:HTTP><ows:Get xlink:href="{base}"/></ows:HTTP></ows:DCP></ows:Operation><ows:Operation name="GetFeature"><ows:DCP><ows:HTTP><ows:Get xlink:href="{base}"/></ows:HTTP></ows:DCP><ows:Parameter name="outputFormat"><ows:AllowedValues><ows:Value>application/json</ows:Value><ows:Value>application/geo+json</ows:Value></ows:AllowedValues></ows:Parameter></ows:Operation></ows:OperationsMetadata><wfs:FeatureTypeList><wfs:FeatureType><wfs:Name>hkgeotiles:tile_layers</wfs:Name><wfs:Title>Published tile layer footprints</wfs:Title><wfs:DefaultCRS>urn:ogc:def:crs:OGC:1.3:CRS84</wfs:DefaultCRS></wfs:FeatureType><wfs:FeatureType><wfs:Name>hkgeotiles:uploaded_features</wfs:Name><wfs:Title>Uploaded GeoJSON features</wfs:Title><wfs:DefaultCRS>urn:ogc:def:crs:OGC:1.3:CRS84</wfs:DefaultCRS></wfs:FeatureType></wfs:FeatureTypeList></wfs:WFS_Capabilities>"#
+        r#"<?xml version="1.0" encoding="UTF-8"?><wfs:WFS_Capabilities xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:ows="http://www.opengis.net/ows/1.1" xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:xlink="http://www.w3.org/1999/xlink" version="2.0.0"><ows:ServiceIdentification><ows:Title>HKGeotiles WFS</ows:Title><ows:ServiceType>WFS</ows:ServiceType><ows:ServiceTypeVersion>2.0.0</ows:ServiceTypeVersion></ows:ServiceIdentification><ows:OperationsMetadata><ows:Operation name="GetCapabilities"><ows:DCP><ows:HTTP><ows:Get xlink:href="{base}"/></ows:HTTP></ows:DCP></ows:Operation><ows:Operation name="DescribeFeatureType"><ows:DCP><ows:HTTP><ows:Get xlink:href="{base}"/></ows:HTTP></ows:DCP></ows:Operation><ows:Operation name="GetFeature"><ows:DCP><ows:HTTP><ows:Get xlink:href="{base}"/></ows:HTTP></ows:DCP><ows:Parameter name="outputFormat"><ows:AllowedValues><ows:Value>application/json</ows:Value><ows:Value>application/geo+json</ows:Value></ows:AllowedValues></ows:Parameter></ows:Operation></ows:OperationsMetadata><wfs:FeatureTypeList><wfs:FeatureType><wfs:Name>hkgeotiles:tile_layers</wfs:Name><wfs:Title>Published tile layer footprints</wfs:Title><wfs:DefaultCRS>urn:ogc:def:crs:OGC:1.3:CRS84</wfs:DefaultCRS></wfs:FeatureType><wfs:FeatureType><wfs:Name>hkgeotiles:uploaded_features</wfs:Name><wfs:Title>All uploaded GeoJSON features</wfs:Title><wfs:DefaultCRS>urn:ogc:def:crs:OGC:1.3:CRS84</wfs:DefaultCRS></wfs:FeatureType>{collections}</wfs:FeatureTypeList></wfs:WFS_Capabilities>"#
     )
+}
+
+fn wfs_collection_type(type_name: &str) -> Option<String> {
+    let local = type_name
+        .split_once(':')
+        .map_or(type_name, |(_, local)| local);
+    let id = local.strip_prefix("collection_")?;
+    (id.len() == 16 && id.chars().all(|character| character.is_ascii_hexdigit()))
+        .then(|| id.to_ascii_lowercase())
 }
 
 fn wfs_id_filter(filter: &str) -> Option<String> {
@@ -2664,21 +2685,31 @@ async fn wfs(
                 (header::CONTENT_TYPE, "application/xml; charset=utf-8"),
                 (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
             ],
-            wfs_capabilities(&xml_escape(&base)),
+            wfs_capabilities(&xml_escape(&base), &app.work_dir),
         )
             .into_response();
     }
     if request.eq_ignore_ascii_case("DescribeFeatureType") {
-        let uploaded = query_value(&query, "TYPENAMES")
+        let requested_type = query_value(&query, "TYPENAMES")
             .or_else(|| query_value(&query, "TYPENAME"))
-            .is_some_and(|name| {
-                name.eq_ignore_ascii_case("hkgeotiles:uploaded_features")
-                    || name.eq_ignore_ascii_case("uploaded_features")
-            });
-        let schema = if uploaded {
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><xsd:schema xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\" xmlns:gml=\"http://www.opengis.net/gml/3.2\" xmlns:hkgeotiles=\"https://hkgeotiles.local/feature\" targetNamespace=\"https://hkgeotiles.local/feature\" elementFormDefault=\"qualified\"><xsd:import namespace=\"http://www.opengis.net/gml/3.2\" schemaLocation=\"http://schemas.opengis.net/gml/3.2.1/gml.xsd\"/><xsd:element name=\"uploaded_features\" type=\"hkgeotiles:uploaded_featuresType\" substitutionGroup=\"gml:AbstractFeature\"/><xsd:complexType name=\"uploaded_featuresType\"><xsd:complexContent><xsd:extension base=\"gml:AbstractFeatureType\"><xsd:sequence><xsd:element name=\"collection_id\" type=\"xsd:string\"/><xsd:element name=\"collection_name\" type=\"xsd:string\"/><xsd:element name=\"geometry\" type=\"gml:GeometryPropertyType\" minOccurs=\"0\"/></xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType></xsd:schema>"
+            .unwrap_or("hkgeotiles:tile_layers");
+        let uploaded_local = if wfs_collection_type(requested_type).is_some() {
+            requested_type
+                .split_once(':')
+                .map_or(requested_type, |(_, local)| local)
+        } else if requested_type.eq_ignore_ascii_case("hkgeotiles:uploaded_features")
+            || requested_type.eq_ignore_ascii_case("uploaded_features")
+        {
+            "uploaded_features"
         } else {
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><xsd:schema xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\" xmlns:gml=\"http://www.opengis.net/gml/3.2\" xmlns:hkgeotiles=\"https://hkgeotiles.local/feature\" targetNamespace=\"https://hkgeotiles.local/feature\" elementFormDefault=\"qualified\"><xsd:import namespace=\"http://www.opengis.net/gml/3.2\" schemaLocation=\"http://schemas.opengis.net/gml/3.2.1/gml.xsd\"/><xsd:element name=\"tile_layers\" type=\"hkgeotiles:tile_layersType\" substitutionGroup=\"gml:AbstractFeature\"/><xsd:complexType name=\"tile_layersType\"><xsd:complexContent><xsd:extension base=\"gml:AbstractFeatureType\"><xsd:sequence><xsd:element name=\"name\" type=\"xsd:string\"/><xsd:element name=\"format\" type=\"xsd:string\"/><xsd:element name=\"minzoom\" type=\"xsd:integer\"/><xsd:element name=\"maxzoom\" type=\"xsd:integer\"/><xsd:element name=\"tile_url\" type=\"xsd:string\"/><xsd:element name=\"geometry\" type=\"gml:PolygonPropertyType\"/></xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType></xsd:schema>"
+            ""
+        };
+        let schema = if !uploaded_local.is_empty() {
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><xsd:schema xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\" xmlns:gml=\"http://www.opengis.net/gml/3.2\" xmlns:hkgeotiles=\"https://hkgeotiles.local/feature\" targetNamespace=\"https://hkgeotiles.local/feature\" elementFormDefault=\"qualified\"><xsd:import namespace=\"http://www.opengis.net/gml/3.2\" schemaLocation=\"http://schemas.opengis.net/gml/3.2.1/gml.xsd\"/><xsd:element name=\"{uploaded_local}\" type=\"hkgeotiles:uploaded_featuresType\" substitutionGroup=\"gml:AbstractFeature\"/><xsd:complexType name=\"uploaded_featuresType\"><xsd:complexContent><xsd:extension base=\"gml:AbstractFeatureType\"><xsd:sequence><xsd:element name=\"collection_id\" type=\"xsd:string\"/><xsd:element name=\"collection_name\" type=\"xsd:string\"/><xsd:element name=\"geometry\" type=\"gml:GeometryPropertyType\" minOccurs=\"0\"/></xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType></xsd:schema>"
+            )
+        } else {
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><xsd:schema xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\" xmlns:gml=\"http://www.opengis.net/gml/3.2\" xmlns:hkgeotiles=\"https://hkgeotiles.local/feature\" targetNamespace=\"https://hkgeotiles.local/feature\" elementFormDefault=\"qualified\"><xsd:import namespace=\"http://www.opengis.net/gml/3.2\" schemaLocation=\"http://schemas.opengis.net/gml/3.2.1/gml.xsd\"/><xsd:element name=\"tile_layers\" type=\"hkgeotiles:tile_layersType\" substitutionGroup=\"gml:AbstractFeature\"/><xsd:complexType name=\"tile_layersType\"><xsd:complexContent><xsd:extension base=\"gml:AbstractFeatureType\"><xsd:sequence><xsd:element name=\"name\" type=\"xsd:string\"/><xsd:element name=\"format\" type=\"xsd:string\"/><xsd:element name=\"minzoom\" type=\"xsd:integer\"/><xsd:element name=\"maxzoom\" type=\"xsd:integer\"/><xsd:element name=\"tile_url\" type=\"xsd:string\"/><xsd:element name=\"geometry\" type=\"gml:PolygonPropertyType\"/></xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType></xsd:schema>".to_string()
         };
         return (
             [
@@ -2698,8 +2729,10 @@ async fn wfs(
         .unwrap_or("hkgeotiles:tile_layers");
     let tile_layers = type_name.eq_ignore_ascii_case("hkgeotiles:tile_layers")
         || type_name.eq_ignore_ascii_case("tile_layers");
+    let requested_collection = wfs_collection_type(type_name);
     let uploaded_features = type_name.eq_ignore_ascii_case("hkgeotiles:uploaded_features")
-        || type_name.eq_ignore_ascii_case("uploaded_features");
+        || type_name.eq_ignore_ascii_case("uploaded_features")
+        || requested_collection.is_some();
     if !tile_layers && !uploaded_features {
         return (StatusCode::BAD_REQUEST, "unknown feature type").into_response();
     }
@@ -2723,7 +2756,8 @@ async fn wfs(
         .map(str::to_string)
         .or_else(|| query_value(&query, "CQL_FILTER").and_then(wfs_id_filter));
     if uploaded_features {
-        let collection_filter = query_value(&query, "COLLECTION").map(str::to_string);
+        let collection_filter =
+            requested_collection.or_else(|| query_value(&query, "COLLECTION").map(str::to_string));
         let mut features = vec![];
         for path in geojson_collection_files(&app.work_dir) {
             let collection_id = tile_id(&path);
@@ -3345,6 +3379,53 @@ mod tests {
             result["features"][0]["properties"]["collection_id"],
             uploaded["collection"]["id"]
         );
+
+        let collection_type = format!("hkgeotiles:collection_{collection_id}");
+        let capabilities = wfs(
+            State(app.clone()),
+            Query(HashMap::from([(
+                "REQUEST".into(),
+                "GetCapabilities".into(),
+            )])),
+            HeaderMap::new(),
+        )
+        .await;
+        let capabilities = axum::body::to_bytes(capabilities.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let capabilities = String::from_utf8_lossy(&capabilities);
+        assert!(capabilities.contains(&collection_type));
+        assert!(capabilities.contains("District Boundaries 2026"));
+
+        let schema = wfs(
+            State(app.clone()),
+            Query(HashMap::from([
+                ("REQUEST".into(), "DescribeFeatureType".into()),
+                ("TYPENAMES".into(), collection_type.clone()),
+            ])),
+            HeaderMap::new(),
+        )
+        .await;
+        let schema = axum::body::to_bytes(schema.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(String::from_utf8_lossy(&schema).contains(&format!("collection_{collection_id}")));
+
+        let direct = wfs(
+            State(app.clone()),
+            Query(HashMap::from([
+                ("REQUEST".into(), "GetFeature".into()),
+                ("TYPENAMES".into(), collection_type),
+                ("OUTPUTFORMAT".into(), "application/geo+json".into()),
+            ])),
+            HeaderMap::new(),
+        )
+        .await;
+        let direct = axum::body::to_bytes(direct.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let direct: Value = serde_json::from_slice(&direct).unwrap();
+        assert_eq!(direct["features"].as_array().unwrap().len(), 1);
 
         let mut headers = HeaderMap::new();
         headers.insert(header::HOST, HeaderValue::from_static("maps.example"));
