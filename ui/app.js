@@ -10,7 +10,7 @@ const S = {
   token: '', defaults: {}, cfg: {}, lang: localStorage.getItem('hkgeotiles.lang') || 'zh',
   catalogs: null, map: null, map3d: null, mode: null, overlay: null, lastSeq: -1, lastState: '', crop: null, indexReq: 0,
   rotating3d: false, rotationFrame: 0, rotationTime: 0, viewMode: '2d', syncingMap: false, map3dReady: false,
-  overlayRefreshPending: false, scannedMbtiles: [], wfsFeatures: [], wfsCollections: [],
+  overlayRefreshPending: false, scannedMbtiles: [], wfsCollections: [],
   wfsPendingFile: null,
 };
 
@@ -24,7 +24,7 @@ function applyLang() {
   $$('[data-tp]').forEach(el => { el.placeholder = pick(el.dataset.tp); });
   $('#lang').textContent = S.lang === 'en' ? '中' : 'EN';
   if (S.catalogs) { renderHistorical(); renderSurveyYears(); renderTownEditions(); }
-  if ($('#wfs-panel')) renderWfsPanel(S.wfsFeatures, S.wfsCollections);
+  if ($('#wfs-panel')) renderWfsPanel(S.wfsCollections);
   updateZoomHint();
   if (S.map) setBasemap();
 }
@@ -806,60 +806,20 @@ function wfsEndpointRow(parent, label, path) {
   parent.append(row);
 }
 
-function renderWfsPanel(features, collections = []) {
+function renderWfsPanel(collections = []) {
   const endpoints = $('#wfs-endpoints');
   const layers = $('#wfs-layers');
   if (!endpoints || !layers) return;
   endpoints.replaceChildren();
   wfsEndpointRow(endpoints, 'WFS', '/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetCapabilities');
-  wfsEndpointRow(endpoints, 'Raster', '/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=hkgeotiles%3Atile_layers&OUTPUTFORMAT=application%2Fgeo%2Bjson');
   wfsEndpointRow(endpoints, 'Vector', '/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=hkgeotiles%3Auploaded_features&OUTPUTFORMAT=application%2Fgeo%2Bjson');
-  const publishedCount = features.length + collections.length;
+  const publishedCount = collections.length;
   $('#wfs-count').textContent = t(`${publishedCount} 項已發布`, `${publishedCount} published`);
   if (!publishedCount) {
-    layers.innerHTML = `<div class="wfs-empty">${t('尚未發布資料。上傳 MBTiles 或 GeoJSON 後會自動加入服務。', 'No data published yet. Upload MBTiles or GeoJSON to add it to the service.')}</div>`;
+    layers.innerHTML = `<div class="wfs-empty">${t('尚未發布向量集合。', 'No vector collections published yet.')}</div>`;
     return;
   }
-  const rows = features.map(feature => {
-    const p = feature.properties || {};
-    const row = document.createElement('div');
-    row.className = 'wfs-layer';
-    const title = document.createElement('div');
-    title.className = 'wfs-layer-title';
-    const name = document.createElement('b');
-    name.textContent = p.name || p.id;
-    const meta = document.createElement('span');
-    meta.textContent = `MBTiles · Z${p.minzoom ?? '—'}–Z${p.maxzoom ?? '—'} · ${String(p.format || 'PNG').toUpperCase()}`;
-    title.append(name, meta);
-    const state = document.createElement('span');
-    state.className = 'wfs-layer-state';
-    state.textContent = t('影像服務', 'Raster');
-    const actions = document.createElement('div');
-    actions.className = 'wfs-layer-actions';
-    const preview = document.createElement('button');
-    preview.type = 'button';
-    preview.textContent = t('預覽', 'Preview');
-    preview.onclick = guard(async () => {
-      const output = (S.scannedMbtiles || []).find(item => item.id === p.id);
-      if (output) return showOverlay(output);
-      await loadOutputs();
-      const refreshed = (S.scannedMbtiles || []).find(item => item.id === p.id);
-      if (refreshed) showOverlay(refreshed);
-      else toast(t('找不到本機 MBTiles 預覽', 'MBTiles preview not found'), true);
-    });
-    const featureLink = document.createElement('a');
-    featureLink.href = `/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=hkgeotiles%3Atile_layers&FEATUREID=${encodeURIComponent(p.id)}&OUTPUTFORMAT=application%2Fgeo%2Bjson`;
-    featureLink.target = '_blank';
-    featureLink.rel = 'noopener';
-    featureLink.textContent = 'GeoJSON';
-    const copyTileUrl = document.createElement('button');
-    copyTileUrl.type = 'button';
-    copyTileUrl.textContent = t('複製圖磚網址', 'Copy tile URL');
-    copyTileUrl.onclick = () => copyWfsValue(p.tile_url, t('圖磚網址', 'tile URL'));
-    actions.append(preview, featureLink, copyTileUrl);
-    row.append(title, state, actions);
-    return row;
-  });
+  const rows = [];
   for (const collection of collections) {
     const row = document.createElement('div');
     row.className = 'wfs-layer';
@@ -945,20 +905,11 @@ async function loadWfsPanel() {
   live.dataset.state = '';
   live.lastElementChild.textContent = t('檢查中', 'Checking');
   try {
-    const headers = S.token ? { 'x-app-token': S.token } : {};
-    const [response, collectionResult] = await Promise.all([
-      fetch('/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=hkgeotiles%3Atile_layers&OUTPUTFORMAT=application%2Fgeo%2Bjson', {
-        credentials: 'include', cache: 'no-store', headers,
-      }),
-      api('/api/wfs/collections'),
-    ]);
-    if (!response.ok) throw new Error(await response.text());
-    const collection = await response.json();
-    S.wfsFeatures = Array.isArray(collection.features) ? collection.features : [];
+    const collectionResult = await api('/api/wfs/collections');
     S.wfsCollections = Array.isArray(collectionResult.collections) ? collectionResult.collections : [];
     live.dataset.state = 'online';
     live.lastElementChild.textContent = t('服務在線', 'Online');
-    renderWfsPanel(S.wfsFeatures, S.wfsCollections);
+    renderWfsPanel(S.wfsCollections);
   } catch (error) {
     live.dataset.state = 'error';
     live.lastElementChild.textContent = t('無法連線', 'Unavailable');
@@ -1015,7 +966,7 @@ async function uploadWfsDataset(file = S.wfsPendingFile) {
     setWfsFlow('publish');
     $$('.wfs-flow li').forEach(item => item.classList.add('complete'));
     status.textContent = isMbtiles
-      ? t(`已發布 ${result.output.name}；XYZ、WMS、WMTS、WFS 已更新。`, `Published ${result.output.name}; XYZ, WMS, WMTS, and WFS are updated.`)
+      ? t(`已發布 ${result.output.name}；XYZ、WMS、WMTS 已更新。`, `Published ${result.output.name}; XYZ, WMS, and WMTS are updated.`)
       : t(`已發布 ${result.collection.name}；WFS 向量集合已更新。`, `Published ${result.collection.name}; the WFS vector collection is updated.`);
     clearWfsDataset();
     toast(t('資料已發布', 'Data published'));

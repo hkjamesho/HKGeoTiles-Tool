@@ -62,7 +62,7 @@ async function loadPublicServices() {
       const title = document.createElement('b');
       title.textContent = layer.name;
       row.append(title);
-      for (const kind of ['XYZ', 'WMTS', 'WMS', 'WFS']) {
+      for (const kind of ['XYZ', 'WMTS', 'WMS']) {
         addHomeEndpoint(row, kind, layer[kind.toLowerCase()]);
       }
       services.append(row);
