@@ -269,6 +269,24 @@ async fn public_services(State(app): St, headers: HeaderMap) -> Json<Value> {
         .and_then(|v| v.to_str().ok())
         .unwrap_or("127.0.0.1");
     let base = format!("{scheme}://{host}");
+    let wfs_layers = geojson_collection_files(&app.work_dir)
+        .iter()
+        .filter_map(|path| {
+            let metadata = geojson_collection_path(&app.work_dir, path).ok()?;
+            let id = metadata["id"].as_str()?.to_string();
+            Some(json!({
+                "id": id,
+                "name": metadata["name"].clone(),
+                "filename": metadata["filename"].clone(),
+                "features": metadata["features"].clone(),
+                "size": metadata["size"].clone(),
+                "wfs": format!("{base}/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=hkgeotiles:uploaded_features&COLLECTION={id}&OUTPUTFORMAT=application/geo%2Bjson"),
+                "crs": "OGC:CRS84",
+                "projection": "WGS 84"
+            }))
+        })
+        .collect::<Vec<_>>();
+    let wfs_count = wfs_layers.len();
     let tiles = app.tiles.lock();
     let mbtiles_count = tiles.len();
     let total_tiles = tiles
@@ -296,18 +314,19 @@ async fn public_services(State(app): St, headers: HeaderMap) -> Json<Value> {
             })
         })
         .collect::<Vec<_>>();
-    let suggestion = if mbtiles_count == 0 {
-        "Add an MBTiles file to publish XYZ and WMTS services."
-    } else if total_tiles == 0 {
+    let suggestion = if mbtiles_count == 0 && wfs_count == 0 {
+        "Add an MBTiles file or upload GeoJSON to publish map services."
+    } else if mbtiles_count > 0 && total_tiles == 0 {
         "Registered MBTiles are empty. Rebuild or verify the tile database."
     } else {
-        "Publish verified MBTiles; refresh status after adding or removing files."
+        "Publish verified MBTiles or upload GeoJSON; refresh status after changes."
     };
     Json(json!({
         "status": "online",
         "version": env!("CARGO_PKG_VERSION"),
-        "registered_layers": mbtiles_count,
+        "registered_layers": mbtiles_count + wfs_count,
         "mbtiles": mbtiles_count,
+        "wfs_collections": wfs_count,
         "wfs": true,
         "total_tiles": total_tiles,
         "suggestion": suggestion,
@@ -315,9 +334,11 @@ async fn public_services(State(app): St, headers: HeaderMap) -> Json<Value> {
             "xyz": format!("{base}/xyz/{{layer_id}}/{{z}}/{{x}}/{{y}}.{{png|jpg|webp}}"),
             "wmts": format!("{base}/geoserver/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetCapabilities"),
             "wms": format!("{base}/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities"),
-            "wfs": format!("{base}/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetCapabilities")
+            "wfs": format!("{base}/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetCapabilities"),
+            "wfs_features": format!("{base}/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=hkgeotiles:uploaded_features&OUTPUTFORMAT=application/geo%2Bjson")
         },
-        "layers": layers
+        "layers": layers,
+        "wfs_layers": wfs_layers
     }))
 }
 
@@ -3301,7 +3322,7 @@ mod tests {
         assert_eq!(renamed["collection"]["name"], "District Boundaries 2026");
 
         let response = wfs(
-            State(app),
+            State(app.clone()),
             Query(HashMap::from([
                 ("REQUEST".into(), "GetFeature".into()),
                 ("TYPENAMES".into(), "hkgeotiles:uploaded_features".into()),
@@ -3323,6 +3344,30 @@ mod tests {
         assert_eq!(
             result["features"][0]["properties"]["collection_id"],
             uploaded["collection"]["id"]
+        );
+
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, HeaderValue::from_static("maps.example"));
+        headers.insert("x-forwarded-proto", HeaderValue::from_static("https"));
+        let Json(services) = public_services(State(app), headers).await;
+        assert_eq!(services["wfs_collections"], 1);
+        assert_eq!(services["registered_layers"], 1);
+        assert!(
+            services["endpoints"]["wfs_features"]
+                .as_str()
+                .unwrap()
+                .contains("uploaded_features")
+        );
+        assert_eq!(services["wfs_layers"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            services["wfs_layers"][0]["name"],
+            "District Boundaries 2026"
+        );
+        assert!(
+            services["wfs_layers"][0]["wfs"]
+                .as_str()
+                .unwrap()
+                .starts_with("https://maps.example/wfs?")
         );
     }
 

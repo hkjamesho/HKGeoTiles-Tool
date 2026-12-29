@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="/ui/vendor/maplibre-gl.css">
 <link rel="stylesheet" href="/ui/home.css">
 <script src="/ui/vendor/maplibre-gl.js" defer></script>
-<script src="/ui/home.js?v=5.3.8" defer></script>
+<script src="/ui/home.js?v=5.3.9" defer></script>
 </head>
 <body>
 <div id="home-map" aria-label="Map of Hong Kong"></div>
@@ -18,6 +18,7 @@
   <nav aria-label="Map services">
     <span aria-label="Coordinate reference system">Web Mercator · EPSG:3857</span>
     <a href="/geoserver/gwc/service/wmts?SERVICE=WMTS&amp;REQUEST=GetCapabilities">WMTS</a>
+    <a href="/wfs?SERVICE=WFS&amp;VERSION=2.0.0&amp;REQUEST=GetCapabilities">WFS</a>
   </nav>
 </header>
 <main class="home-layout">
@@ -34,7 +35,7 @@
         <span><span class="rail-label">SERVER STATUS</span><strong id="home-status-text">CHECKING</strong><small id="home-status-detail"></small></span>
       </div>
     </header>
-    <div id="home-services" class="home-services" aria-label="XYZ, WMTS, and WMS endpoints">
+    <div id="home-services" class="home-services" aria-label="XYZ, WMTS, WMS, and WFS endpoints">
       <p class="home-service-loading">Loading service endpoints...</p>
     </div>
   </aside>

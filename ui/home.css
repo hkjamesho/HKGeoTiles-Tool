@@ -48,7 +48,9 @@ h1 { margin: 16px 0 14px; max-width: 640px; font: 400 56px/1.04 "Iowan Old Style
 .home-service-global { display: grid; gap: 6px; }
 .home-layer { display: grid; gap: 5px; padding-top: 12px; border-top: 1px solid var(--line); }
 .home-layer > b { overflow-wrap: anywhere; padding-bottom: 4px; font: 13px Georgia, serif; }
-.home-endpoint { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; gap: 8px; align-items: center; min-width: 0; padding: 5px 0; }
+.home-layer-meta { color: var(--muted); font-size: 10px; overflow-wrap: anywhere; }
+.home-vector-layer > b::after { content: " WFS"; margin-left: 6px; color: var(--accent); font: 9px "Avenir Next", Avenir, sans-serif; letter-spacing: 1px; }
+.home-endpoint { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 8px; align-items: center; min-width: 0; padding: 5px 0; }
 .home-endpoint b { color: var(--accent); font-size: 9px; letter-spacing: 1px; }
 .home-endpoint a { min-width: 0; overflow: hidden; color: var(--muted); font: 10px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; text-overflow: ellipsis; white-space: nowrap; text-decoration: none; }
 .home-endpoint a:hover { color: var(--ink); }
@@ -86,7 +88,7 @@ h1 { margin: 16px 0 14px; max-width: 640px; font: 400 56px/1.04 "Iowan Old Style
   .service-rail { flex: 1 0 auto; height: auto; min-height: 0; padding: 24px clamp(20px, 6vw, 56px) 32px; border-top: 1px solid var(--line); border-left: 0; overflow: visible; }
   .service-heading { flex-direction: row; align-items: center; justify-content: space-between; gap: 24px; }
   .home-services { gap: 14px; }
-  .home-endpoint { grid-template-columns: 42px minmax(0, 1fr) auto; }
+  .home-endpoint { grid-template-columns: 58px minmax(0, 1fr) auto; }
   .home-copy { min-height: 36px; font-size: 12px; }
   .home-endpoint a { font-size: 12px; }
   .maplibregl-ctrl-top-left { top: 78px !important; left: 12px !important; }
@@ -105,7 +107,7 @@ h1 { margin: 16px 0 14px; max-width: 640px; font: 400 56px/1.04 "Iowan Old Style
   .service-rail { padding: 20px 20px 26px; }
   .service-heading { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding-bottom: 12px; }
   .home-services { gap: 12px; padding-top: 12px; }
-  .home-endpoint { grid-template-columns: 34px minmax(0, 1fr) auto; gap: 6px; }
+  .home-endpoint { grid-template-columns: 52px minmax(0, 1fr) auto; gap: 6px; }
   .maplibregl-ctrl-top-left { top: 72px !important; }
 }
 
