@@ -95,6 +95,60 @@ summary { cursor: pointer; padding: 8px 0; font-weight: 600; }
 .login-dialog form { padding: 20px; }
 .login-dialog h2 { font-size: 20px; margin: 0; }
 .login-error { color: var(--danger); font-size: 13px; }
+.wfs-panel { margin-bottom: 14px; border: 1px solid var(--border); border-top: 3px solid var(--accent); border-radius: 8px; padding: 14px; background: var(--panel); }
+.wfs-heading, .wfs-section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.wfs-heading h2 { margin: 0; font-size: 18px; }
+.eyebrow { margin: 0 0 2px; color: var(--accent); font-size: 11px; font-weight: 700; text-transform: uppercase; }
+.wfs-live { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.wfs-live i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.wfs-live[data-state="online"] i { background: var(--ok); }
+.wfs-live[data-state="error"] i { background: var(--danger); }
+.wfs-flow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin: 14px 0; padding: 0; list-style: none; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.wfs-flow li { position: relative; min-width: 0; padding: 9px 10px 9px 24px; background: var(--panel-2); border-right: 1px solid var(--border); }
+.wfs-flow li:last-child { border-right: 0; }
+.wfs-flow li::before { content: ""; position: absolute; left: 9px; top: 13px; width: 7px; height: 7px; border: 1px solid var(--muted); border-radius: 50%; }
+.wfs-flow li.active { background: var(--accent-2); }
+.wfs-flow li.active::before { background: var(--accent); border-color: var(--accent); }
+.wfs-flow li.complete::before { background: var(--ok); border-color: var(--ok); }
+.wfs-flow b, .wfs-flow span { display: block; overflow-wrap: anywhere; }
+.wfs-flow b { font-size: 12px; }
+.wfs-flow span { margin-top: 1px; color: var(--muted); font-size: 11px; }
+.wfs-drop { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 78px; padding: 12px; border: 1px dashed color-mix(in srgb, var(--accent) 55%, var(--border)); border-radius: 8px; background: color-mix(in srgb, var(--accent-2) 55%, var(--panel)); }
+.wfs-drop.dragging { border-style: solid; background: var(--accent-2); }
+.wfs-drop[aria-busy="true"] { opacity: .7; }
+.wfs-drop-copy { min-width: 0; }
+.wfs-drop-copy strong, .wfs-drop-copy span { display: block; }
+.wfs-drop-copy span { margin-top: 3px; color: var(--muted); font-size: 12px; }
+.wfs-staged { margin-top: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); }
+.wfs-selected-file { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
+.wfs-selected-file b { overflow-wrap: anywhere; font-size: 12.5px; }
+.wfs-selected-file span { flex: none; font-size: 11px; }
+.wfs-staged .field { margin: 8px 0; }
+.wfs-staged-actions { margin-bottom: 0; }
+.wfs-staged-actions #wfs-publish { flex: 1; }
+.wfs-status { min-height: 20px; margin-bottom: 6px; }
+.wfs-status.error { color: var(--danger); }
+.wfs-section-head { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 12px; }
+.wfs-section-head h3 { margin: 0 !important; }
+.wfs-section-head button { padding: 3px 8px; font-size: 12px; }
+.wfs-endpoints { display: grid; gap: 6px; margin-top: 8px; }
+.wfs-endpoint { display: grid; grid-template-columns: 5.5em minmax(0, 1fr) auto; gap: 6px; align-items: center; font-size: 11px; }
+.wfs-endpoint b { color: var(--muted); white-space: nowrap; }
+.wfs-endpoint code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.wfs-endpoint button { padding: 2px 7px; }
+.wfs-layers { margin-top: 8px; border-top: 1px solid var(--border); }
+.wfs-layer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 10px; align-items: center; padding: 9px 2px; border-bottom: 1px solid var(--border); }
+.wfs-layer-title { min-width: 0; }
+.wfs-layer-title b, .wfs-layer-title span { display: block; overflow-wrap: anywhere; }
+.wfs-layer-title b { font-size: 12.5px; }
+.wfs-layer-title span { margin-top: 2px; color: var(--muted); font-size: 11px; }
+.wfs-layer-state { align-self: start; color: var(--ok); font-size: 11px; font-weight: 600; }
+.wfs-rename-form { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px; padding-top: 3px; }
+.wfs-rename-form input { min-width: 0; padding: 4px 7px; font-size: 12.5px; }
+.wfs-rename-form button { min-height: 30px; padding: 3px 8px; font-size: 11px; }
+.wfs-layer-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 5px; }
+.wfs-layer-actions button, .wfs-layer-actions a { min-height: 28px; padding: 3px 8px; color: var(--accent); background: transparent; border: 1px solid var(--border); border-radius: 6px; font-size: 11px; text-decoration: none; cursor: pointer; }
+.wfs-empty { padding: 12px 2px; color: var(--muted); font-size: 12.5px; }
 .file-upload { margin: 0 0 16px; }
 .file-upload[aria-busy="true"] { opacity: .72; }
 #upload-status { min-height: 20px; overflow-wrap: anywhere; }
@@ -153,6 +207,7 @@ button.primary { font-weight: 600; }
 
 /* ---------- action bar ---------- */
 .actions { flex: none; border-top: 1px solid var(--border); padding: 10px 16px; background: var(--panel); }
+.side.tools-active .actions { display: none; }
 .actions .btns { margin: 6px 0 0; }
 .actions #start { flex: 1; }
 .summary { font-size: 12.5px; color: var(--muted); }

@@ -192,8 +192,15 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/manage/purge", post(manage_purge))
         .route("/api/manage/empty-trash", post(manage_empty_trash))
         .route("/api/upload/mbtiles", post(upload_mbtiles))
+        .route("/api/upload/geojson", post(upload_geojson))
         .route("/api/upload/gzip", post(upload_archive))
         .route("/api/upload/zip", post(upload_archive))
+        .route("/api/wfs/collections", get(wfs_collections))
+        .route("/api/wfs/collections/rename", post(rename_wfs_collection))
+        .route(
+            "/api/wfs/collections/{id}/download",
+            get(download_wfs_collection),
+        )
         .route("/api/open", post(open_path))
         .route("/api/crop/preview", post(crop_preview))
         .route("/api/crop/suggest", post(crop_suggest))
@@ -283,7 +290,7 @@ async fn public_services(State(app): St, headers: HeaderMap) -> Json<Value> {
                 "xyz": xyz_template(&base, id, reader.format()),
                 "wmts": format!("{base}/geoserver/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER={id}&STYLE=default&TILEMATRIXSET=EPSG:3857&TILEMATRIX={{TileMatrix}}&TILEROW={{TileRow}}&TILECOL={{TileCol}}&FORMAT=image/png"),
                 "wms": wms,
-                "wfs": null,
+                "wfs": format!("{base}/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=hkgeotiles:tile_layers&FEATUREID={id}&OUTPUTFORMAT=application/geo%2Bjson"),
                 "crs": "EPSG:3857",
                 "projection": "Web Mercator"
             })
@@ -301,14 +308,14 @@ async fn public_services(State(app): St, headers: HeaderMap) -> Json<Value> {
         "version": env!("CARGO_PKG_VERSION"),
         "registered_layers": mbtiles_count,
         "mbtiles": mbtiles_count,
-        "wfs": false,
+        "wfs": true,
         "total_tiles": total_tiles,
         "suggestion": suggestion,
         "endpoints": {
             "xyz": format!("{base}/xyz/{{layer_id}}/{{z}}/{{x}}/{{y}}.{{png|jpg|webp}}"),
             "wmts": format!("{base}/geoserver/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetCapabilities"),
             "wms": format!("{base}/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities"),
-            "wfs": null
+            "wfs": format!("{base}/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetCapabilities")
         },
         "layers": layers
     }))
@@ -870,7 +877,7 @@ async fn server_status(State(app): St) -> Json<Value> {
         "version": env!("CARGO_PKG_VERSION"),
         "registered_layers": mbtiles,
         "mbtiles": mbtiles,
-        "wfs": false,
+        "wfs": true,
         "total_tiles": total_tiles,
         "suggestion": suggestion,
         "job": serde_json::to_value(app.jobs.status()).unwrap_or_default(),
@@ -1066,7 +1073,7 @@ fn register(app: &App, p: &Path) -> Result<Value> {
         "wms": supports_wms(r.format()).then_some("/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap"),
         "crs": "EPSG:3857",
         "projection": "Web Mercator",
-        "wfs": null,
+        "wfs": format!("/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=hkgeotiles:tile_layers&FEATUREID={id}&OUTPUTFORMAT=application/geo%2Bjson"),
     }))
 }
 
@@ -1324,7 +1331,7 @@ fn is_managed_file(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| {
-            ["mbtiles", "tif", "tiff"]
+            ["mbtiles", "tif", "tiff", "geojson"]
                 .iter()
                 .any(|supported| ext.eq_ignore_ascii_case(supported))
         })
@@ -1334,7 +1341,7 @@ fn trash_target(path: &Path) -> Result<PathBuf> {
     let metadata = std::fs::symlink_metadata(path)
         .with_context(|| format!("找不到路徑：{}", path.display()))?;
     if metadata.file_type().is_symlink() || (!metadata.is_dir() && !is_managed_file(path)) {
-        bail!("只支援資料夾、MBTiles 或 GeoTIFF 檔案");
+        bail!("只支援資料夾、MBTiles、GeoTIFF 或 GeoJSON 檔案");
     }
     let path = path.canonicalize()?;
     let parent = path.parent().ok_or_else(|| anyhow!("不可刪除磁碟根目錄"))?;
@@ -1656,11 +1663,15 @@ async fn manage_empty_trash(Json(b): Json<PathBody>) -> ApiResult {
 }
 
 const MAX_UPLOAD_BYTES: u64 = 32 * 1024 * 1024 * 1024;
+const MAX_GEOJSON_UPLOAD_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_GEOJSON_FEATURES: usize = 100_000;
 const MAX_GZIP_EXTRACT_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 
 #[derive(Deserialize)]
 struct UploadQuery {
     name: String,
+    #[serde(default)]
+    publish: Option<String>,
 }
 
 fn upload_name(name: &str) -> Result<String> {
@@ -1770,6 +1781,216 @@ async fn upload_mbtiles(
         let _ = tokio::fs::remove_file(&cleanup_target).await;
     }
     Ok(Json(result?))
+}
+
+fn normalize_geojson(value: Value) -> Result<Value> {
+    match value.get("type").and_then(Value::as_str) {
+        Some("FeatureCollection") => {
+            let features = value
+                .get("features")
+                .and_then(Value::as_array)
+                .ok_or_else(|| anyhow!("FeatureCollection 缺少 features 陣列"))?;
+            if features.len() > MAX_GEOJSON_FEATURES {
+                bail!("GeoJSON 超過 {MAX_GEOJSON_FEATURES} 個 features 上限");
+            }
+            for (index, feature) in features.iter().enumerate() {
+                if feature.get("type").and_then(Value::as_str) != Some("Feature") {
+                    bail!("features[{index}] 不是 Feature");
+                }
+                if !feature.get("geometry").is_some_and(Value::is_object) {
+                    bail!("features[{index}] 缺少 geometry");
+                }
+            }
+            Ok(value)
+        }
+        Some("Feature") => {
+            if !value.get("geometry").is_some_and(Value::is_object) {
+                bail!("Feature 缺少 geometry");
+            }
+            Ok(json!({"type": "FeatureCollection", "features": [value]}))
+        }
+        _ => bail!("只接受 GeoJSON Feature 或 FeatureCollection"),
+    }
+}
+
+fn geojson_collection_path(work_dir: &Path, path: &Path) -> Result<Value> {
+    let bytes = std::fs::read(path)?;
+    if bytes.len() as u64 > MAX_GEOJSON_UPLOAD_BYTES {
+        bail!("GeoJSON 超過 256 MiB 上限");
+    }
+    let value: Value = serde_json::from_slice(&bytes).context("GeoJSON 不是有效 JSON")?;
+    let collection = normalize_geojson(value)?;
+    let count = collection["features"].as_array().map_or(0, Vec::len);
+    let filename = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("layer.geojson");
+    let name = collection
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or(filename);
+    let id = tile_id(path);
+    Ok(json!({
+        "id": id,
+        "name": name,
+        "filename": filename,
+        "path": path.display().to_string(),
+        "features": count,
+        "size": bytes.len(),
+        "wfs": format!("/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=hkgeotiles:uploaded_features&COLLECTION={id}&OUTPUTFORMAT=application/geo%2Bjson"),
+        "download": format!("/api/wfs/collections/{id}/download"),
+        "work": work_dir.display().to_string(),
+    }))
+}
+
+fn geojson_collection_files(work_dir: &Path) -> Vec<PathBuf> {
+    let mut files = vec![];
+    find_files(&work_dir.join("wfs"), &[".geojson"], 0, &mut files);
+    files.sort();
+    files
+}
+
+async fn upload_geojson(
+    State(app): St,
+    Query(query): Query<UploadQuery>,
+    headers: HeaderMap,
+    body: Body,
+) -> ApiResult {
+    let name = upload_name(&query.name)?;
+    let lower = name.to_ascii_lowercase();
+    if !lower.ends_with(".geojson") && !lower.ends_with(".json") {
+        return Err(anyhow!("只接受 .geojson 或 .json 檔案").into());
+    }
+    if headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok())
+        .is_some_and(|length| length > MAX_GEOJSON_UPLOAD_BYTES)
+    {
+        return Err(anyhow!("GeoJSON 超過 256 MiB 上限").into());
+    }
+    let folder = app.work_dir.join("wfs");
+    let published_name = format!(
+        "{}.geojson",
+        name.rsplit_once('.')
+            .map_or(name.as_str(), |(stem, _)| stem)
+    );
+    let target = folder.join(&published_name);
+    if target.exists() {
+        return Err(anyhow!("WFS 已有同名集合：{published_name}").into());
+    }
+    let partial = folder.join(format!(".{published_name}.upload-{}", new_token()));
+    let length = headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<usize>().ok());
+    let size = save_upload(body, &partial, length).await?;
+    if size > MAX_GEOJSON_UPLOAD_BYTES {
+        let _ = tokio::fs::remove_file(&partial).await;
+        return Err(anyhow!("GeoJSON 超過 256 MiB 上限").into());
+    }
+    let cleanup_partial = partial.clone();
+    let cleanup_target = target.clone();
+    let public_name = query
+        .publish
+        .unwrap_or_else(|| published_name.trim_end_matches(".geojson").to_string());
+    validate_wfs_public_name(&public_name)?;
+    let result = blocking(move || {
+        let mut collection = normalize_geojson(serde_json::from_slice(&std::fs::read(&partial)?)?)?;
+        collection["name"] = json!(public_name);
+        std::fs::write(&partial, serde_json::to_vec(&collection)?)?;
+        std::fs::hard_link(&partial, &target)
+            .with_context(|| format!("WFS 已有同名集合：{published_name}"))?;
+        std::fs::remove_file(&partial)?;
+        geojson_collection_path(&app.work_dir, &target)
+    })
+    .await;
+    if result.is_err() {
+        let _ = tokio::fs::remove_file(&cleanup_partial).await;
+        let _ = tokio::fs::remove_file(&cleanup_target).await;
+    }
+    Ok(Json(json!({"ok": true, "collection": result?})))
+}
+
+fn validate_wfs_public_name(name: &str) -> Result<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        bail!("發布名稱不可空白");
+    }
+    if name.chars().count() > 120 {
+        bail!("發布名稱最多 120 個字元");
+    }
+    if name.chars().any(char::is_control) {
+        bail!("發布名稱包含不允許的控制字元");
+    }
+    Ok(name.to_string())
+}
+
+#[derive(Deserialize)]
+struct RenameWfsBody {
+    id: String,
+    name: String,
+}
+
+async fn rename_wfs_collection(State(app): St, Json(body): Json<RenameWfsBody>) -> ApiResult {
+    let public_name = validate_wfs_public_name(&body.name)?;
+    let work_dir = app.work_dir.clone();
+    let collection = blocking(move || {
+        let path = geojson_collection_files(&work_dir)
+            .into_iter()
+            .find(|path| tile_id(path) == body.id)
+            .ok_or_else(|| anyhow!("找不到 WFS 集合"))?;
+        let mut document: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+        document["name"] = json!(public_name);
+        std::fs::write(&path, serde_json::to_vec_pretty(&document)?)?;
+        geojson_collection_path(&work_dir, &path)
+    })
+    .await?;
+    Ok(Json(json!({"ok": true, "collection": collection})))
+}
+
+async fn wfs_collections(State(app): St) -> ApiResult {
+    let work_dir = app.work_dir.clone();
+    let collections = blocking(move || {
+        Ok(geojson_collection_files(&work_dir)
+            .iter()
+            .filter_map(|path| geojson_collection_path(&work_dir, path).ok())
+            .collect::<Vec<_>>())
+    })
+    .await?;
+    Ok(Json(json!({"collections": collections})))
+}
+
+async fn download_wfs_collection(
+    State(app): St,
+    AxPath(id): AxPath<String>,
+) -> ApiResult<Response> {
+    let work_dir = app.work_dir.clone();
+    let path = blocking(move || {
+        geojson_collection_files(&work_dir)
+            .into_iter()
+            .find(|path| tile_id(path) == id)
+            .ok_or_else(|| anyhow!("找不到 WFS 集合"))
+    })
+    .await?;
+    let filename = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("layer.geojson")
+        .replace('"', "_");
+    let body = tokio::fs::read(&path).await?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/geo+json".to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{filename}\""),
+            ),
+        ],
+        body,
+    )
+        .into_response())
 }
 
 async fn upload_archive(
@@ -2385,7 +2606,7 @@ async fn wms(
 
 fn wfs_capabilities(base: &str) -> String {
     format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?><wfs:WFS_Capabilities xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:ows="http://www.opengis.net/ows/1.1" xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:xlink="http://www.w3.org/1999/xlink" version="2.0.0"><ows:ServiceIdentification><ows:Title>HKGeotiles WFS</ows:Title><ows:ServiceType>WFS</ows:ServiceType><ows:ServiceTypeVersion>2.0.0</ows:ServiceTypeVersion></ows:ServiceIdentification><ows:OperationsMetadata><ows:Operation name="GetCapabilities"><ows:DCP><ows:HTTP><ows:Get xlink:href="{base}"/></ows:HTTP></ows:DCP></ows:Operation><ows:Operation name="DescribeFeatureType"><ows:DCP><ows:HTTP><ows:Get xlink:href="{base}"/></ows:HTTP></ows:DCP></ows:Operation><ows:Operation name="GetFeature"><ows:DCP><ows:HTTP><ows:Get xlink:href="{base}"/></ows:HTTP></ows:DCP><ows:Parameter name="outputFormat"><ows:AllowedValues><ows:Value>application/json</ows:Value><ows:Value>application/geo+json</ows:Value></ows:AllowedValues></ows:Parameter></ows:Operation></ows:OperationsMetadata><wfs:FeatureTypeList><wfs:FeatureType><wfs:Name>hkgeotiles:tile_layers</wfs:Name><wfs:Title>Published tile layer footprints</wfs:Title><wfs:DefaultCRS>urn:ogc:def:crs:OGC:1.3:CRS84</wfs:DefaultCRS></wfs:FeatureType></wfs:FeatureTypeList></wfs:WFS_Capabilities>"#
+        r#"<?xml version="1.0" encoding="UTF-8"?><wfs:WFS_Capabilities xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:ows="http://www.opengis.net/ows/1.1" xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:xlink="http://www.w3.org/1999/xlink" version="2.0.0"><ows:ServiceIdentification><ows:Title>HKGeotiles WFS</ows:Title><ows:ServiceType>WFS</ows:ServiceType><ows:ServiceTypeVersion>2.0.0</ows:ServiceTypeVersion></ows:ServiceIdentification><ows:OperationsMetadata><ows:Operation name="GetCapabilities"><ows:DCP><ows:HTTP><ows:Get xlink:href="{base}"/></ows:HTTP></ows:DCP></ows:Operation><ows:Operation name="DescribeFeatureType"><ows:DCP><ows:HTTP><ows:Get xlink:href="{base}"/></ows:HTTP></ows:DCP></ows:Operation><ows:Operation name="GetFeature"><ows:DCP><ows:HTTP><ows:Get xlink:href="{base}"/></ows:HTTP></ows:DCP><ows:Parameter name="outputFormat"><ows:AllowedValues><ows:Value>application/json</ows:Value><ows:Value>application/geo+json</ows:Value></ows:AllowedValues></ows:Parameter></ows:Operation></ows:OperationsMetadata><wfs:FeatureTypeList><wfs:FeatureType><wfs:Name>hkgeotiles:tile_layers</wfs:Name><wfs:Title>Published tile layer footprints</wfs:Title><wfs:DefaultCRS>urn:ogc:def:crs:OGC:1.3:CRS84</wfs:DefaultCRS></wfs:FeatureType><wfs:FeatureType><wfs:Name>hkgeotiles:uploaded_features</wfs:Name><wfs:Title>Uploaded GeoJSON features</wfs:Title><wfs:DefaultCRS>urn:ogc:def:crs:OGC:1.3:CRS84</wfs:DefaultCRS></wfs:FeatureType></wfs:FeatureTypeList></wfs:WFS_Capabilities>"#
     )
 }
 
@@ -2427,7 +2648,17 @@ async fn wfs(
             .into_response();
     }
     if request.eq_ignore_ascii_case("DescribeFeatureType") {
-        let schema = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><xsd:schema xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\" xmlns:gml=\"http://www.opengis.net/gml/3.2\" xmlns:hkgeotiles=\"https://hkgeotiles.local/feature\" targetNamespace=\"https://hkgeotiles.local/feature\" elementFormDefault=\"qualified\"><xsd:import namespace=\"http://www.opengis.net/gml/3.2\" schemaLocation=\"http://schemas.opengis.net/gml/3.2.1/gml.xsd\"/><xsd:element name=\"tile_layers\" type=\"hkgeotiles:tile_layersType\" substitutionGroup=\"gml:AbstractFeature\"/><xsd:complexType name=\"tile_layersType\"><xsd:complexContent><xsd:extension base=\"gml:AbstractFeatureType\"><xsd:sequence><xsd:element name=\"name\" type=\"xsd:string\"/><xsd:element name=\"format\" type=\"xsd:string\"/><xsd:element name=\"minzoom\" type=\"xsd:integer\"/><xsd:element name=\"maxzoom\" type=\"xsd:integer\"/><xsd:element name=\"tile_url\" type=\"xsd:string\"/><xsd:element name=\"geometry\" type=\"gml:PolygonPropertyType\"/></xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType></xsd:schema>";
+        let uploaded = query_value(&query, "TYPENAMES")
+            .or_else(|| query_value(&query, "TYPENAME"))
+            .is_some_and(|name| {
+                name.eq_ignore_ascii_case("hkgeotiles:uploaded_features")
+                    || name.eq_ignore_ascii_case("uploaded_features")
+            });
+        let schema = if uploaded {
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><xsd:schema xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\" xmlns:gml=\"http://www.opengis.net/gml/3.2\" xmlns:hkgeotiles=\"https://hkgeotiles.local/feature\" targetNamespace=\"https://hkgeotiles.local/feature\" elementFormDefault=\"qualified\"><xsd:import namespace=\"http://www.opengis.net/gml/3.2\" schemaLocation=\"http://schemas.opengis.net/gml/3.2.1/gml.xsd\"/><xsd:element name=\"uploaded_features\" type=\"hkgeotiles:uploaded_featuresType\" substitutionGroup=\"gml:AbstractFeature\"/><xsd:complexType name=\"uploaded_featuresType\"><xsd:complexContent><xsd:extension base=\"gml:AbstractFeatureType\"><xsd:sequence><xsd:element name=\"collection_id\" type=\"xsd:string\"/><xsd:element name=\"collection_name\" type=\"xsd:string\"/><xsd:element name=\"geometry\" type=\"gml:GeometryPropertyType\" minOccurs=\"0\"/></xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType></xsd:schema>"
+        } else {
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><xsd:schema xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\" xmlns:gml=\"http://www.opengis.net/gml/3.2\" xmlns:hkgeotiles=\"https://hkgeotiles.local/feature\" targetNamespace=\"https://hkgeotiles.local/feature\" elementFormDefault=\"qualified\"><xsd:import namespace=\"http://www.opengis.net/gml/3.2\" schemaLocation=\"http://schemas.opengis.net/gml/3.2.1/gml.xsd\"/><xsd:element name=\"tile_layers\" type=\"hkgeotiles:tile_layersType\" substitutionGroup=\"gml:AbstractFeature\"/><xsd:complexType name=\"tile_layersType\"><xsd:complexContent><xsd:extension base=\"gml:AbstractFeatureType\"><xsd:sequence><xsd:element name=\"name\" type=\"xsd:string\"/><xsd:element name=\"format\" type=\"xsd:string\"/><xsd:element name=\"minzoom\" type=\"xsd:integer\"/><xsd:element name=\"maxzoom\" type=\"xsd:integer\"/><xsd:element name=\"tile_url\" type=\"xsd:string\"/><xsd:element name=\"geometry\" type=\"gml:PolygonPropertyType\"/></xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType></xsd:schema>"
+        };
         return (
             [
                 (header::CONTENT_TYPE, "application/xml; charset=utf-8"),
@@ -2444,9 +2675,11 @@ async fn wfs(
     let type_name = query_value(&query, "TYPENAMES")
         .or_else(|| query_value(&query, "TYPENAME"))
         .unwrap_or("hkgeotiles:tile_layers");
-    if !type_name.eq_ignore_ascii_case("hkgeotiles:tile_layers")
-        && !type_name.eq_ignore_ascii_case("tile_layers")
-    {
+    let tile_layers = type_name.eq_ignore_ascii_case("hkgeotiles:tile_layers")
+        || type_name.eq_ignore_ascii_case("tile_layers");
+    let uploaded_features = type_name.eq_ignore_ascii_case("hkgeotiles:uploaded_features")
+        || type_name.eq_ignore_ascii_case("uploaded_features");
+    if !tile_layers && !uploaded_features {
         return (StatusCode::BAD_REQUEST, "unknown feature type").into_response();
     }
     let output_format = query_value(&query, "OUTPUTFORMAT").unwrap_or("application/geo+json");
@@ -2468,6 +2701,58 @@ async fn wfs(
         .or_else(|| query_value(&query, "RESOURCEID"))
         .map(str::to_string)
         .or_else(|| query_value(&query, "CQL_FILTER").and_then(wfs_id_filter));
+    if uploaded_features {
+        let collection_filter = query_value(&query, "COLLECTION").map(str::to_string);
+        let mut features = vec![];
+        for path in geojson_collection_files(&app.work_dir) {
+            let collection_id = tile_id(&path);
+            if collection_filter
+                .as_ref()
+                .is_some_and(|wanted| wanted != &collection_id)
+            {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue;
+            };
+            let Ok(collection) = serde_json::from_slice::<Value>(&bytes) else {
+                continue;
+            };
+            let Some(source_features) = collection.get("features").and_then(Value::as_array) else {
+                continue;
+            };
+            let collection_name = collection
+                .get("name")
+                .and_then(Value::as_str)
+                .or_else(|| path.file_name().and_then(|value| value.to_str()))
+                .unwrap_or("layer.geojson");
+            for (index, feature) in source_features.iter().enumerate() {
+                let mut published = feature.clone();
+                let source_id = feature.get("id").and_then(Value::as_str).unwrap_or("");
+                published["id"] = json!(if source_id.is_empty() {
+                    format!("{collection_id}.{index}")
+                } else {
+                    format!("{collection_id}.{source_id}")
+                });
+                let properties = published.as_object_mut().and_then(|feature| {
+                    feature
+                        .entry("properties")
+                        .or_insert_with(|| json!({}))
+                        .as_object_mut()
+                });
+                if let Some(properties) = properties {
+                    properties.insert("collection_id".into(), json!(collection_id));
+                    properties.insert("collection_name".into(), json!(collection_name));
+                }
+                features.push(published);
+                if features.len() >= limit {
+                    return Json(json!({"type": "FeatureCollection", "features": features}))
+                        .into_response();
+                }
+            }
+        }
+        return Json(json!({"type": "FeatureCollection", "features": features})).into_response();
+    }
     let features = app
         .tiles
         .lock()
@@ -2918,6 +3203,7 @@ mod tests {
             State(app.clone()),
             Query(UploadQuery {
                 name: "Published Map.mbtiles".into(),
+                publish: None,
             }),
             HeaderMap::new(),
             Body::from(bytes.clone()),
@@ -2944,6 +3230,7 @@ mod tests {
             State(app),
             Query(UploadQuery {
                 name: "cache.mbtiles.gz".into(),
+                publish: None,
             }),
             HeaderMap::new(),
             Body::from(compressed),
@@ -2958,6 +3245,84 @@ mod tests {
         assert_eq!(
             extracted["file"].as_str().unwrap(),
             extracted_file.display().to_string()
+        );
+    }
+
+    #[tokio::test]
+    async fn uploads_geojson_and_publishes_it_as_wfs_features() {
+        let temp = tempfile::tempdir().unwrap();
+        let app = Arc::new(App {
+            jobs: Jobs::default(),
+            token: new_token(),
+            lan: true,
+            port: 8765,
+            tiles: Mutex::default(),
+            tile_cache: Mutex::default(),
+            admin_hash: None,
+            admin_fold_hash: None,
+            sessions: Mutex::default(),
+            work_dir: temp.path().join("HK-Geotiles-Output"),
+        });
+        let document = json!({
+            "type": "FeatureCollection",
+            "features": [{
+                "type": "Feature",
+                "properties": {"name": "Central"},
+                "geometry": {
+                    "type": "Point",
+                    "coordinates": [114.158, 22.282]
+                }
+            }]
+        });
+        let Json(uploaded) = upload_geojson(
+            State(app.clone()),
+            Query(UploadQuery {
+                name: "districts.json".into(),
+                publish: Some("Hong Kong Districts".into()),
+            }),
+            HeaderMap::new(),
+            Body::from(serde_json::to_vec(&document).unwrap()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(uploaded["collection"]["features"], 1);
+        assert_eq!(uploaded["collection"]["name"], "Hong Kong Districts");
+        let collection_id = uploaded["collection"]["id"].as_str().unwrap().to_string();
+        let Json(renamed) = rename_wfs_collection(
+            State(app.clone()),
+            Json(RenameWfsBody {
+                id: collection_id.clone(),
+                name: "District Boundaries 2026".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(renamed["collection"]["id"], collection_id);
+        assert_eq!(renamed["collection"]["name"], "District Boundaries 2026");
+
+        let response = wfs(
+            State(app),
+            Query(HashMap::from([
+                ("REQUEST".into(), "GetFeature".into()),
+                ("TYPENAMES".into(), "hkgeotiles:uploaded_features".into()),
+                ("OUTPUTFORMAT".into(), "application/geo+json".into()),
+                (
+                    "COLLECTION".into(),
+                    uploaded["collection"]["id"].as_str().unwrap().into(),
+                ),
+            ])),
+            HeaderMap::new(),
+        )
+        .await;
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let result: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(result["features"].as_array().unwrap().len(), 1);
+        assert_eq!(result["features"][0]["properties"]["name"], "Central");
+        assert_eq!(
+            result["features"][0]["properties"]["collection_id"],
+            uploaded["collection"]["id"]
         );
     }
 
@@ -2996,6 +3361,7 @@ mod tests {
             State(app),
             Query(UploadQuery {
                 name: "bundle.tar.gz".into(),
+                publish: None,
             }),
             HeaderMap::new(),
             Body::from(encoder.finish().unwrap()),
@@ -3040,6 +3406,7 @@ mod tests {
             State(app),
             Query(UploadQuery {
                 name: "bundle.zip".into(),
+                publish: None,
             }),
             HeaderMap::new(),
             Body::from(zip_bytes),
@@ -3271,8 +3638,13 @@ mod tests {
         assert_eq!(services["status"], "online");
         assert_eq!(services["registered_layers"], 1);
         assert_eq!(services["mbtiles"], 1);
-        assert_eq!(services["wfs"], false);
-        assert!(services["endpoints"]["wfs"].is_null());
+        assert_eq!(services["wfs"], true);
+        assert!(
+            services["endpoints"]["wfs"]
+                .as_str()
+                .unwrap()
+                .contains("REQUEST=GetCapabilities")
+        );
         assert_eq!(services["total_tiles"], 1);
         assert!(services["suggestion"].is_string());
         assert!(
@@ -3294,11 +3666,17 @@ mod tests {
         );
         assert_eq!(layer["crs"], "EPSG:3857");
         assert_eq!(layer["projection"], "Web Mercator");
-        for protocol in ["xyz", "wmts", "wms"] {
+        for protocol in ["xyz", "wmts", "wms", "wfs"] {
             let endpoint = layer[protocol].as_str().unwrap();
             assert!(endpoint.starts_with("https://maps.example/"));
         }
-        assert!(layer["wfs"].is_null());
+        assert!(layer["wfs"].as_str().unwrap().contains(&id));
+        assert!(
+            layer["wfs"]
+                .as_str()
+                .unwrap()
+                .contains("REQUEST=GetFeature")
+        );
     }
 
     #[tokio::test]
@@ -3310,7 +3688,12 @@ mod tests {
         let path = app.tiles.lock()[&id].path().to_path_buf();
         let output = register(&app, &path).unwrap();
         assert!(output["wms"].is_null());
-        assert!(output["wfs"].is_null());
+        assert!(
+            output["wfs"]
+                .as_str()
+                .unwrap()
+                .contains("REQUEST=GetFeature")
+        );
         assert!(output["xyz"].as_str().unwrap().ends_with(".webp"));
 
         let capabilities = wms(

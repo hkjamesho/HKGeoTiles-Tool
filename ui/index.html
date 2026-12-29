@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="/ui/vendor/maplibre-gl.css">
 <link rel="stylesheet" href="/ui/app.css">
 <script src="/ui/vendor/maplibre-gl.js" defer></script>
-<script src="/ui/app.js?v=5.3.7" defer></script>
+<script src="/ui/app.js?v=5.3.8" defer></script>
 </head>
 <body>
 <header class="top">
@@ -276,9 +276,56 @@
 
   <!-- ============================== TOOLS ============================== -->
   <section class="pane" data-pane="tools">
-    <details class="file-upload" open>
-      <summary data-t="上傳檔案到 Railway|Upload files to Railway"></summary>
-      <p class="hint" data-t="MBTiles 會核對後移入 publish 並立即發布。GZIP／TAR.GZ／ZIP 會上傳至 /private/local，解壓到同名資料夾。單檔上限 32 GiB。|MBTiles are verified, moved to publish, and published immediately. GZIP/TAR.GZ/ZIP files are uploaded to /private/local and extracted into a named folder. Limit: 32 GiB per file."></p>
+    <section class="wfs-panel" id="wfs-panel" aria-labelledby="wfs-title">
+      <div class="wfs-heading">
+        <div>
+          <p class="eyebrow">WFS 2.0</p>
+          <h2 id="wfs-title" data-t="圖層發布|Layer publishing"></h2>
+        </div>
+        <span class="wfs-live" id="wfs-live"><i></i><span data-t="檢查中|Checking"></span></span>
+      </div>
+      <p class="hint" data-t="上傳 MBTiles 發布影像圖層，或上傳 GeoJSON 發布向量 WFS 集合。所有檔案核對後才會公開。|Upload MBTiles for imagery services, or GeoJSON for a vector WFS collection. Files are published only after validation."></p>
+
+      <ol class="wfs-flow" aria-label="Publishing workflow">
+        <li data-step="upload"><b data-t="1. 上傳|1. Upload"></b><span data-t="選取 MBTiles 或 GeoJSON|Choose MBTiles or GeoJSON"></span></li>
+        <li data-step="verify"><b data-t="2. 核對|2. Verify"></b><span data-t="檢查資料結構|Validate data structure"></span></li>
+        <li data-step="publish"><b data-t="3. 發布|3. Publish"></b><span data-t="自動加入服務|Register automatically"></span></li>
+      </ol>
+
+      <div class="wfs-drop" id="wfs-drop">
+        <div class="wfs-drop-copy">
+          <strong data-t="拖放 MBTiles 或 GeoJSON|Drop an MBTiles or GeoJSON file"></strong>
+          <span data-t="MBTiles 上限 32 GiB；GeoJSON 上限 256 MiB。|MBTiles: 32 GiB maximum. GeoJSON: 256 MiB maximum."></span>
+        </div>
+        <button type="button" id="wfs-upload" data-t="選取資料|Choose data"></button>
+      </div>
+      <div class="wfs-staged" id="wfs-staged" hidden>
+        <div class="wfs-selected-file"><b id="wfs-selected-name"></b><span class="muted" id="wfs-selected-kind"></span></div>
+        <label class="field" id="wfs-publish-name-field"><span data-t="發布名稱|Publish name"></span><input id="wfs-publish-name" maxlength="120" spellcheck="false"></label>
+        <div class="btns wfs-staged-actions">
+          <button type="button" id="wfs-publish" class="primary" data-t="核對並發布|Validate & publish"></button>
+          <button type="button" id="wfs-cancel" class="ghost" data-t="取消|Cancel"></button>
+        </div>
+      </div>
+      <div id="wfs-upload-status" class="wfs-status hint" role="status" aria-live="polite"></div>
+      <input type="file" id="wfs-upload-file" accept=".mbtiles,.geojson,.json,application/vnd.sqlite3,application/geo+json,application/json" hidden>
+
+      <div class="wfs-section-head">
+        <h3 data-t="服務端點|Service endpoints"></h3>
+        <button type="button" class="ghost" id="wfs-refresh" data-t="重新整理|Refresh"></button>
+      </div>
+      <div id="wfs-endpoints" class="wfs-endpoints"></div>
+
+      <div class="wfs-section-head">
+        <h3 data-t="已發布集合|Published collection"></h3>
+        <span class="muted" id="wfs-count"></span>
+      </div>
+      <div id="wfs-layers" class="wfs-layers"></div>
+    </section>
+
+    <details class="file-upload">
+      <summary data-t="其他檔案上傳|Upload other files"></summary>
+      <p class="hint" data-t="GZIP／TAR.GZ／ZIP 會上傳至 /private/local，解壓到同名資料夾。單檔上限 32 GiB。|GZIP/TAR.GZ/ZIP files are uploaded to /private/local and extracted into a named folder. Limit: 32 GiB per file."></p>
       <div class="btns">
         <button type="button" id="upload-mbtiles" data-t="上傳 MBTiles 到 Publish|Upload MBTiles to Publish"></button>
         <button type="button" class="ghost" id="upload-gzip" data-t="上傳 GZIP 到 /private/local|Upload GZIP to /private/local"></button>
@@ -291,7 +338,7 @@
     </details>
 
     <details class="file-manager" open>
-      <summary data-t="MBTiles／GeoTIFF 檔案管理|MBTiles / GeoTIFF file manager"></summary>
+      <summary data-t="MBTiles／GeoTIFF／GeoJSON 檔案管理|MBTiles / GeoTIFF / GeoJSON file manager"></summary>
       <p class="hint" data-t="刪除會移至來源資料夾的 HKGeotiles 垃圾箱，可在下方還原或永久清空。資料夾會整個移入垃圾箱。|Delete moves items to a recoverable HKGeotiles trash beside the source folder. Restore or permanently empty it below. Folders are moved as a whole."></p>
       <label class="field"><span data-t="資料夾|Folder"></span>
         <span class="inline"><input id="manage-dir" spellcheck="false"><button type="button" class="ghost" data-browse="#manage-dir" data-browse-mode="dir" data-t="瀏覽…|Browse…"></button></span>

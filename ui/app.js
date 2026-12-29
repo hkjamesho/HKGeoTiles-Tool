@@ -10,7 +10,8 @@ const S = {
   token: '', defaults: {}, cfg: {}, lang: localStorage.getItem('hkgeotiles.lang') || 'zh',
   catalogs: null, map: null, map3d: null, mode: null, overlay: null, lastSeq: -1, lastState: '', crop: null, indexReq: 0,
   rotating3d: false, rotationFrame: 0, rotationTime: 0, viewMode: '2d', syncingMap: false, map3dReady: false,
-  overlayRefreshPending: false, scannedMbtiles: [],
+  overlayRefreshPending: false, scannedMbtiles: [], wfsFeatures: [], wfsCollections: [],
+  wfsPendingFile: null,
 };
 
 // ---------------------------------------------------------------- i18n
@@ -23,6 +24,7 @@ function applyLang() {
   $$('[data-tp]').forEach(el => { el.placeholder = pick(el.dataset.tp); });
   $('#lang').textContent = S.lang === 'en' ? '中' : 'EN';
   if (S.catalogs) { renderHistorical(); renderSurveyYears(); renderTownEditions(); }
+  if ($('#wfs-panel')) renderWfsPanel(S.wfsFeatures, S.wfsCollections);
   updateZoomHint();
   if (S.map) setBasemap();
 }
@@ -595,8 +597,7 @@ function manageRow(item, trashed) {
     restore.textContent = t('還原', 'Restore');
     restore.onclick = guard(async () => {
       await api('/api/manage/restore', { path: item.path });
-      await loadManagedFiles();
-      await loadOutputs();
+      await Promise.all([loadManagedFiles(), loadOutputs(), loadWfsPanel()]);
       toast(t('已還原', 'Restored'));
     });
     const purge = document.createElement('button');
@@ -726,9 +727,10 @@ function serviceEndpoint(parent, label, path) {
   parent.append(row);
 }
 
-async function uploadFile(endpoint, file) {
+async function uploadFile(endpoint, file, publishName = '') {
   const authHeaders = S.token ? { 'x-app-token': S.token } : {};
   const query = new URLSearchParams({ name: file.name });
+  if (publishName.trim()) query.set('publish', publishName.trim());
   const response = await fetch(`${endpoint}?${query}`, {
     method: 'POST',
     credentials: 'include',
@@ -764,6 +766,266 @@ async function pickAndUpload(endpoint, inputSelector) {
   } finally {
     panel.removeAttribute('aria-busy');
     $$('#upload-mbtiles, #upload-gzip, #upload-zip').forEach(button => { button.disabled = false; });
+  }
+}
+
+function setWfsFlow(active) {
+  const order = ['upload', 'verify', 'publish'];
+  const activeIndex = order.indexOf(active);
+  $$('.wfs-flow li').forEach(item => {
+    const index = order.indexOf(item.dataset.step);
+    item.classList.toggle('active', index === activeIndex);
+    item.classList.toggle('complete', index < activeIndex);
+  });
+}
+
+async function copyWfsValue(value, label) {
+  try {
+    await navigator.clipboard.writeText(value);
+    toast(t(`已複製 ${label}`, `Copied ${label}`));
+  } catch {
+    toast(t('無法存取剪貼簿', 'Clipboard access failed'), true);
+  }
+}
+
+function wfsEndpointRow(parent, label, path) {
+  const row = document.createElement('div');
+  row.className = 'wfs-endpoint';
+  const name = document.createElement('b');
+  name.textContent = label;
+  const code = document.createElement('code');
+  const url = new URL(path, location.origin).href;
+  code.textContent = url;
+  code.title = url;
+  const copy = document.createElement('button');
+  copy.type = 'button';
+  copy.className = 'ghost';
+  copy.textContent = t('複製', 'Copy');
+  copy.onclick = () => copyWfsValue(url, label);
+  row.append(name, code, copy);
+  parent.append(row);
+}
+
+function renderWfsPanel(features, collections = []) {
+  const endpoints = $('#wfs-endpoints');
+  const layers = $('#wfs-layers');
+  if (!endpoints || !layers) return;
+  endpoints.replaceChildren();
+  wfsEndpointRow(endpoints, 'WFS', '/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetCapabilities');
+  wfsEndpointRow(endpoints, 'Raster', '/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=hkgeotiles%3Atile_layers&OUTPUTFORMAT=application%2Fgeo%2Bjson');
+  wfsEndpointRow(endpoints, 'Vector', '/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=hkgeotiles%3Auploaded_features&OUTPUTFORMAT=application%2Fgeo%2Bjson');
+  const publishedCount = features.length + collections.length;
+  $('#wfs-count').textContent = t(`${publishedCount} 項已發布`, `${publishedCount} published`);
+  if (!publishedCount) {
+    layers.innerHTML = `<div class="wfs-empty">${t('尚未發布資料。上傳 MBTiles 或 GeoJSON 後會自動加入服務。', 'No data published yet. Upload MBTiles or GeoJSON to add it to the service.')}</div>`;
+    return;
+  }
+  const rows = features.map(feature => {
+    const p = feature.properties || {};
+    const row = document.createElement('div');
+    row.className = 'wfs-layer';
+    const title = document.createElement('div');
+    title.className = 'wfs-layer-title';
+    const name = document.createElement('b');
+    name.textContent = p.name || p.id;
+    const meta = document.createElement('span');
+    meta.textContent = `MBTiles · Z${p.minzoom ?? '—'}–Z${p.maxzoom ?? '—'} · ${String(p.format || 'PNG').toUpperCase()}`;
+    title.append(name, meta);
+    const state = document.createElement('span');
+    state.className = 'wfs-layer-state';
+    state.textContent = t('影像服務', 'Raster');
+    const actions = document.createElement('div');
+    actions.className = 'wfs-layer-actions';
+    const preview = document.createElement('button');
+    preview.type = 'button';
+    preview.textContent = t('預覽', 'Preview');
+    preview.onclick = guard(async () => {
+      const output = (S.scannedMbtiles || []).find(item => item.id === p.id);
+      if (output) return showOverlay(output);
+      await loadOutputs();
+      const refreshed = (S.scannedMbtiles || []).find(item => item.id === p.id);
+      if (refreshed) showOverlay(refreshed);
+      else toast(t('找不到本機 MBTiles 預覽', 'MBTiles preview not found'), true);
+    });
+    const featureLink = document.createElement('a');
+    featureLink.href = `/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=hkgeotiles%3Atile_layers&FEATUREID=${encodeURIComponent(p.id)}&OUTPUTFORMAT=application%2Fgeo%2Bjson`;
+    featureLink.target = '_blank';
+    featureLink.rel = 'noopener';
+    featureLink.textContent = 'GeoJSON';
+    const copyTileUrl = document.createElement('button');
+    copyTileUrl.type = 'button';
+    copyTileUrl.textContent = t('複製圖磚網址', 'Copy tile URL');
+    copyTileUrl.onclick = () => copyWfsValue(p.tile_url, t('圖磚網址', 'tile URL'));
+    actions.append(preview, featureLink, copyTileUrl);
+    row.append(title, state, actions);
+    return row;
+  });
+  for (const collection of collections) {
+    const row = document.createElement('div');
+    row.className = 'wfs-layer';
+    const title = document.createElement('div');
+    title.className = 'wfs-layer-title';
+    const name = document.createElement('b');
+    name.textContent = collection.name;
+    const meta = document.createElement('span');
+    meta.textContent = `${collection.filename || collection.name} · GeoJSON · ${Number(collection.features || 0).toLocaleString()} ${t('features', 'features')} · ${fmtBytes(collection.size)}`;
+    title.append(name, meta);
+    const state = document.createElement('span');
+    state.className = 'wfs-layer-state';
+    state.textContent = t('向量 WFS', 'Vector WFS');
+    const actions = document.createElement('div');
+    actions.className = 'wfs-layer-actions';
+    const collectionLink = document.createElement('a');
+    collectionLink.href = collection.wfs;
+    collectionLink.target = '_blank';
+    collectionLink.rel = 'noopener';
+    collectionLink.textContent = t('開啟 GeoJSON', 'Open GeoJSON');
+    const download = document.createElement('a');
+    download.href = collection.download;
+    download.textContent = t('下載', 'Download');
+    const renamePanel = document.createElement('div');
+    renamePanel.className = 'wfs-rename-form';
+    renamePanel.hidden = true;
+    const renameInput = document.createElement('input');
+    renameInput.value = collection.name;
+    renameInput.maxLength = 120;
+    renameInput.setAttribute('aria-label', t('發布名稱', 'Publish name'));
+    const saveName = document.createElement('button');
+    saveName.type = 'button';
+    saveName.textContent = t('儲存名稱', 'Save name');
+    saveName.onclick = guard(async () => {
+      const proposed = renameInput.value.trim();
+      if (!proposed) throw new Error(t('發布名稱不可空白', 'Publish name cannot be blank'));
+      saveName.disabled = true;
+      try {
+        await api('/api/wfs/collections/rename', { id: collection.id, name: proposed });
+        await loadWfsPanel();
+        toast(t('發布名稱已更新', 'Publish name updated'));
+      } finally {
+        saveName.disabled = false;
+      }
+    });
+    const cancelRename = document.createElement('button');
+    cancelRename.type = 'button';
+    cancelRename.className = 'ghost';
+    cancelRename.textContent = t('取消', 'Cancel');
+    cancelRename.onclick = () => { renamePanel.hidden = true; renameInput.value = collection.name; };
+    renamePanel.append(renameInput, saveName, cancelRename);
+    const rename = document.createElement('button');
+    rename.type = 'button';
+    rename.textContent = t('重新命名', 'Rename');
+    rename.onclick = () => {
+      renamePanel.hidden = false;
+      renameInput.focus();
+      renameInput.select();
+    };
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.textContent = t('複製 WFS', 'Copy WFS');
+    copy.onclick = () => copyWfsValue(new URL(collection.wfs, location.origin).href, t('WFS 網址', 'WFS URL'));
+    const unpublish = document.createElement('button');
+    unpublish.type = 'button';
+    unpublish.className = 'danger';
+    unpublish.textContent = t('取消發布', 'Unpublish');
+    unpublish.onclick = guard(async () => {
+      if (!confirm(t(`取消發布「${collection.name}」？檔案會移至可還原垃圾箱。`, `Unpublish “${collection.name}”? The file will move to recoverable trash.`))) return;
+      await api('/api/manage/delete', { path: collection.path });
+      await loadWfsPanel();
+      toast(t('已取消發布', 'Unpublished'));
+    });
+    actions.append(collectionLink, download, rename, copy, unpublish);
+    row.append(title, state, renamePanel, actions);
+    rows.push(row);
+  }
+  layers.replaceChildren(...rows);
+}
+
+async function loadWfsPanel() {
+  const live = $('#wfs-live');
+  live.dataset.state = '';
+  live.lastElementChild.textContent = t('檢查中', 'Checking');
+  try {
+    const headers = S.token ? { 'x-app-token': S.token } : {};
+    const [response, collectionResult] = await Promise.all([
+      fetch('/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=hkgeotiles%3Atile_layers&OUTPUTFORMAT=application%2Fgeo%2Bjson', {
+        credentials: 'include', cache: 'no-store', headers,
+      }),
+      api('/api/wfs/collections'),
+    ]);
+    if (!response.ok) throw new Error(await response.text());
+    const collection = await response.json();
+    S.wfsFeatures = Array.isArray(collection.features) ? collection.features : [];
+    S.wfsCollections = Array.isArray(collectionResult.collections) ? collectionResult.collections : [];
+    live.dataset.state = 'online';
+    live.lastElementChild.textContent = t('服務在線', 'Online');
+    renderWfsPanel(S.wfsFeatures, S.wfsCollections);
+  } catch (error) {
+    live.dataset.state = 'error';
+    live.lastElementChild.textContent = t('無法連線', 'Unavailable');
+    $('#wfs-upload-status').textContent = error.message;
+    $('#wfs-upload-status').classList.add('error');
+  }
+}
+
+function stageWfsDataset(file) {
+  if (!file) return;
+  const isMbtiles = /\.mbtiles$/i.test(file.name);
+  const isGeojson = /\.(?:geojson|json)$/i.test(file.name);
+  if (!isMbtiles && !isGeojson) throw new Error(t('請選取 .mbtiles、.geojson 或 .json 檔案', 'Choose a .mbtiles, .geojson, or .json file'));
+  S.wfsPendingFile = file;
+  $('#wfs-selected-name').textContent = file.name;
+  $('#wfs-selected-kind').textContent = isGeojson
+    ? t('向量 GeoJSON', 'Vector GeoJSON')
+    : t('影像 MBTiles', 'Raster MBTiles');
+  $('#wfs-publish-name-field').hidden = !isGeojson;
+  $('#wfs-publish-name').value = file.name.replace(/\.(?:geojson|json)$/i, '');
+  $('#wfs-staged').hidden = false;
+  $('#wfs-upload-status').textContent = isGeojson
+    ? t('請確認發布名稱，然後核對並發布。', 'Confirm the publish name, then validate and publish.')
+    : t('檔案已選取，按下方按鈕核對並發布。', 'File selected. Use the button below to validate and publish.');
+  $('#wfs-upload-status').classList.remove('error');
+}
+
+function clearWfsDataset() {
+  S.wfsPendingFile = null;
+  $('#wfs-staged').hidden = true;
+  $('#wfs-upload-file').value = '';
+}
+
+async function uploadWfsDataset(file = S.wfsPendingFile) {
+  if (!file) return;
+  const isMbtiles = /\.mbtiles$/i.test(file.name);
+  const isGeojson = /\.(?:geojson|json)$/i.test(file.name);
+  if (!isMbtiles && !isGeojson) throw new Error(t('請選取 .mbtiles、.geojson 或 .json 檔案', 'Choose a .mbtiles, .geojson, or .json file'));
+  const endpoint = isMbtiles ? '/api/upload/mbtiles' : '/api/upload/geojson';
+  const drop = $('#wfs-drop');
+  const status = $('#wfs-upload-status');
+  drop.setAttribute('aria-busy', 'true');
+  $('#wfs-upload').disabled = true;
+  status.classList.remove('error');
+  setWfsFlow('upload');
+  status.textContent = t(`正在上傳 ${file.name}…`, `Uploading ${file.name}…`);
+  try {
+    const publishName = isGeojson ? $('#wfs-publish-name').value.trim() : '';
+    if (isGeojson && !publishName) throw new Error(t('請輸入發布名稱', 'Enter a publish name'));
+    const result = await uploadFile(endpoint, file, publishName);
+    setWfsFlow('verify');
+    status.textContent = t('已上傳，正在核對並註冊服務…', 'Uploaded; verifying and registering the service…');
+    await Promise.all([isMbtiles ? loadOutputs() : Promise.resolve(), loadWfsPanel()]);
+    setWfsFlow('publish');
+    $$('.wfs-flow li').forEach(item => item.classList.add('complete'));
+    status.textContent = isMbtiles
+      ? t(`已發布 ${result.output.name}；XYZ、WMS、WMTS、WFS 已更新。`, `Published ${result.output.name}; XYZ, WMS, WMTS, and WFS are updated.`)
+      : t(`已發布 ${result.collection.name}；WFS 向量集合已更新。`, `Published ${result.collection.name}; the WFS vector collection is updated.`);
+    clearWfsDataset();
+    toast(t('資料已發布', 'Data published'));
+  } catch (error) {
+    status.classList.add('error');
+    status.textContent = error.message;
+    throw error;
+  } finally {
+    drop.removeAttribute('aria-busy');
+    $('#wfs-upload').disabled = false;
   }
 }
 
@@ -1222,7 +1484,9 @@ async function bootWorkspace() {
   $$('.tabs button').forEach(b => b.onclick = () => {
     $$('.tabs button').forEach(x => x.classList.toggle('active', x === b));
     $$('.pane').forEach(p => p.classList.toggle('active', p.dataset.pane === b.dataset.tab));
+    $('.side').classList.toggle('tools-active', b.dataset.tab === 'tools');
     if (b.dataset.tab === 'output') guard(loadOutputs)();
+    if (b.dataset.tab === 'tools') guard(loadWfsPanel)();
   });
   $('#lang').onclick = () => { S.lang = S.lang === 'en' ? 'zh' : 'en'; localStorage.setItem('hkgeotiles.lang', S.lang); applyLang(); scheduleSettingsSave(); };
   $('#theme').onclick = () => { const d = document.documentElement; d.dataset.theme = d.dataset.theme === 'dark' ? 'light' : 'dark'; localStorage.setItem('hkgeotiles.theme', d.dataset.theme); S.map?.setPaintProperty('bg', 'background-color', d.dataset.theme === 'dark' ? '#11161c' : '#eef1f4'); scheduleSettingsSave(); };
@@ -1249,6 +1513,32 @@ async function bootWorkspace() {
   $('#refresh-index').onclick = guard(() => runAction('refresh'));
   $('#local-scan').onclick = guard(localScan);
   $('#outputs-refresh').onclick = guard(loadOutputs);
+  $('#wfs-refresh').onclick = guard(loadWfsPanel);
+  $('#wfs-upload').onclick = () => {
+    const input = $('#wfs-upload-file');
+    input.value = '';
+    input.onchange = guard(() => stageWfsDataset(input.files?.[0]));
+    input.click();
+  };
+  $('#wfs-publish').onclick = guard(() => uploadWfsDataset());
+  $('#wfs-cancel').onclick = () => {
+    clearWfsDataset();
+    $('#wfs-upload-status').textContent = '';
+  };
+  const wfsDrop = $('#wfs-drop');
+  for (const eventName of ['dragenter', 'dragover']) {
+    wfsDrop.addEventListener(eventName, event => {
+      event.preventDefault();
+      wfsDrop.classList.add('dragging');
+    });
+  }
+  for (const eventName of ['dragleave', 'drop']) {
+    wfsDrop.addEventListener(eventName, event => {
+      event.preventDefault();
+      wfsDrop.classList.remove('dragging');
+    });
+  }
+  wfsDrop.addEventListener('drop', guard(event => stageWfsDataset(event.dataTransfer?.files?.[0])));
   $('#upload-mbtiles').onclick = guard(() => pickAndUpload('/api/upload/mbtiles', '#upload-mbtiles-file'));
   $('#upload-gzip').onclick = guard(() => pickAndUpload('/api/upload/gzip', '#upload-gzip-file'));
   $('#upload-zip').onclick = guard(() => pickAndUpload('/api/upload/zip', '#upload-zip-file'));
