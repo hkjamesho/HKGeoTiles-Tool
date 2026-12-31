@@ -1,5 +1,5 @@
 # HKGeotiles Tool
-**[Open the live HKGeotiles server](https://hkgeotiles.app)**
+**[Open the live HKGeotiles Viewer ](https://hkgeotiles-map.app)**
 
 **[Open the live HKGeotiles server](https://hkgeotiles.app)**
 
