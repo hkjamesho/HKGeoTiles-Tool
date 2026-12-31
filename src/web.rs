@@ -204,6 +204,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/manage/purge", post(manage_purge))
         .route("/api/manage/empty-trash", post(manage_empty_trash))
         .route("/api/upload/mbtiles", post(upload_mbtiles))
+        .route("/api/upload/progress/{id}", get(upload_progress))
         .route("/api/upload/geojson", post(upload_geojson))
         .route("/api/upload/gzip", post(upload_archive))
         .route("/api/upload/zip", post(upload_archive))
@@ -370,11 +371,26 @@ async fn static_file(AxPath(path): AxPath<String>) -> Response {
     embedded(&path)
 }
 
+fn local_source_upload_root(app: &App) -> PathBuf {
+    if app.lan && app.work_dir.starts_with("/private") {
+        PathBuf::from("/private/local")
+    } else if let Some(parent) = app.work_dir.parent() {
+        parent.join("local")
+    } else {
+        std::env::temp_dir().join("local")
+    }
+}
+
 async fn state(State(app): St) -> Json<Value> {
     let (settings, ui) = load_persisted_settings().unwrap_or((None, json!({})));
+    let upload_root = local_source_upload_root(&app);
     Json(json!({
         "app": "HKGeotiles Tool", "version": env!("CARGO_PKG_VERSION"),
-        "public": app.lan, "defaults": Config::default(), "settings": settings, "ui": ui,
+        "public": app.lan,
+        "mode": if app.lan { "server" } else { "standalone" },
+        "auth_required": !standalone_auto_auth(app.lan),
+        "upload_root": upload_root,
+        "defaults": Config::default(), "settings": settings, "ui": ui,
         "attribution": crate::ATTRIBUTION, "os": std::env::consts::OS,
         "historical": sources::historical_catalog().unwrap_or_default(),
     }))
@@ -899,11 +915,31 @@ fn password_matches(app: &App, password: &str) -> bool {
     })
 }
 
+fn configured_admin_password() -> Option<String> {
+    std::env::var("HKGEOTILES_ADMIN_PASSWORD")
+        .ok()
+        .filter(|password| !password.is_empty())
+}
+
+fn standalone_auto_auth_for(public: bool, password_configured: bool) -> bool {
+    !public && !password_configured
+}
+
+fn standalone_auto_auth(public: bool) -> bool {
+    standalone_auto_auth_for(public, configured_admin_password().is_some())
+}
+
 async fn auth_session(State(app): St, headers: HeaderMap) -> Response {
-    let token = durable_token(&app, &headers);
+    let token = durable_token(&app, &headers)
+        .or_else(|| standalone_auto_auth(app.lan).then(|| app.token.clone()));
     (
         [(header::CACHE_CONTROL, "no-store")],
-        Json(json!({"authenticated": token.is_some(), "token": token})),
+        Json(json!({
+            "authenticated": token.is_some(),
+            "token": token,
+            "mode": if app.lan { "server" } else { "standalone" },
+            "auth_required": !standalone_auto_auth(app.lan)
+        })),
     )
         .into_response()
 }
@@ -993,6 +1029,31 @@ async fn preview(Json(b): Json<WithConfig>) -> ApiResult {
     Ok(Json(blocking(move || sources::preview(&b.config)).await?))
 }
 
+const UPLOADED_SOURCE_MARKER: &str = ".hkgeotiles-uploaded-source";
+
+fn cleanup_uploaded_sources(config: &Config, upload_root: &Path) -> Result<Vec<PathBuf>> {
+    if !config.mbtiles || config.source != "local" {
+        return Ok(Vec::new());
+    }
+    let upload_root = upload_root.canonicalize()?;
+    let mut removed = Vec::new();
+    for path in &config.local_paths {
+        let path = sources::expand(path);
+        let Ok(canonical) = path.canonicalize() else {
+            continue;
+        };
+        if canonical == upload_root
+            || !canonical.starts_with(&upload_root)
+            || !canonical.join(UPLOADED_SOURCE_MARKER).is_file()
+        {
+            continue;
+        }
+        std::fs::remove_dir_all(&canonical)?;
+        removed.push(canonical);
+    }
+    Ok(removed)
+}
+
 async fn run(State(app): St, Json(b): Json<Value>) -> ApiResult {
     let action = b["action"].as_str().unwrap_or("run").to_string();
     let c: Config = serde_json::from_value(b["config"].clone())?;
@@ -1000,9 +1061,26 @@ async fn run(State(app): St, Json(b): Json<Value>) -> ApiResult {
         "run" => {
             c.validate()?;
             let service = app.clone();
+            let upload_root = local_source_upload_root(&service);
             app.jobs.start("run", move |ctx| {
                 let ctx = ctx.clone().with_publish_hook(publish_hook(service.clone()));
-                sources::run(&c, &ctx)
+                let result = sources::run(&c, &ctx)?;
+                match cleanup_uploaded_sources(&c, &upload_root) {
+                    Ok(paths) if paths.is_empty() => {}
+                    Ok(paths) => {
+                        for path in &paths {
+                            ctx.cleaned_source(path);
+                        }
+                        ctx.log(&format!(
+                            "已清理 {} 個已完成轉換的上傳圖源資料夾。",
+                            paths.len()
+                        ));
+                    }
+                    Err(error) => {
+                        ctx.log(&format!("MBTiles 已完成，但清理上傳圖源失敗：{error:#}"))
+                    }
+                }
+                Ok(result)
             })?
         }
         "pack" => {
@@ -1856,6 +1934,45 @@ struct UploadQuery {
     name: String,
     #[serde(default)]
     publish: Option<String>,
+    #[serde(default)]
+    progress: Option<String>,
+}
+
+fn archive_progresses() -> &'static Mutex<HashMap<String, Value>> {
+    static PROGRESSES: OnceLock<Mutex<HashMap<String, Value>>> = OnceLock::new();
+    PROGRESSES.get_or_init(Mutex::default)
+}
+
+fn valid_progress_id(id: &str) -> bool {
+    (8..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
+fn set_archive_progress(id: Option<&str>, progress: Value) {
+    let Some(id) = id.filter(|id| valid_progress_id(id)) else {
+        return;
+    };
+    let mut progresses = archive_progresses().lock();
+    if progresses.len() >= 256 && !progresses.contains_key(id) {
+        progresses.retain(|_, value| value["done"].as_bool() != Some(true));
+    }
+    if progresses.len() < 256 || progresses.contains_key(id) {
+        progresses.insert(id.to_string(), progress);
+    }
+}
+
+async fn upload_progress(AxPath(id): AxPath<String>) -> ApiResult {
+    if !valid_progress_id(&id) {
+        return Err(anyhow!("無效的上傳進度識別碼").into());
+    }
+    let progress = archive_progresses()
+        .lock()
+        .get(&id)
+        .cloned()
+        .unwrap_or_else(|| json!({"phase":"waiting","done":false,"percent":0}));
+    Ok(Json(progress))
 }
 
 fn upload_name(name: &str) -> Result<String> {
@@ -1868,6 +1985,22 @@ fn upload_name(name: &str) -> Result<String> {
         bail!("上傳檔名無效");
     }
     Ok(name.to_string())
+}
+
+fn cleanup_stale_archive_uploads(root: &Path) -> Result<usize> {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Ok(0);
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if entry.file_type()?.is_dir() && name.starts_with('.') && name.contains(".upload-") {
+            std::fs::remove_dir_all(entry.path())?;
+            removed += 1;
+        }
+    }
+    Ok(removed)
 }
 
 async fn save_upload(body: Body, path: &Path, content_length: Option<usize>) -> Result<u64> {
@@ -2201,14 +2334,10 @@ async fn upload_archive(
     if folder.is_empty() || (!is_zip && decoded_name.is_empty()) {
         return Err(anyhow!("壓縮檔名稱無效").into());
     }
-    let local = app
-        .work_dir
-        .parent()
-        .unwrap_or_else(|| Path::new("/private"))
-        .join("local");
+    let local = local_source_upload_root(&app);
     let target_dir = local.join(&folder);
     if target_dir.exists() {
-        return Err(anyhow!("/private/local 已有同名資料夾：{folder}").into());
+        return Err(anyhow!("上傳儲存區已有同名資料夾：{folder}").into());
     }
     let upload_dir = local.join(format!(".{folder}.upload-{}", new_token()));
     let compressed = upload_dir.join(&name);
@@ -2216,12 +2345,33 @@ async fn upload_archive(
         .get(header::CONTENT_LENGTH)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<usize>().ok());
-    let compressed_size = save_upload(body, &compressed, length).await?;
+    let compressed_size = match save_upload(body, &compressed, length).await {
+        Ok(size) => size,
+        Err(error) => {
+            let _ = tokio::fs::remove_dir_all(&upload_dir).await;
+            return Err(error.into());
+        }
+    };
+    let progress_id = query.progress.filter(|id| valid_progress_id(&id));
+    set_archive_progress(
+        progress_id.as_deref(),
+        json!({"phase":"extracting","done":false,"percent":0,"entries":0,"total_entries":0,"extracted_bytes":0}),
+    );
     let cleanup_upload_dir = upload_dir.clone();
+    let extraction_progress_id = progress_id.clone();
     let result = blocking(move || {
-        use std::io::Read;
+        use std::io::{Read, Write};
         let size = if is_zip {
             let mut archive = zip::ZipArchive::new(std::fs::File::open(&compressed)?)?;
+            let total_entries = archive.len();
+            let mut expected_bytes = 0u64;
+            for index in 0..archive.len() {
+                expected_bytes = expected_bytes.saturating_add(archive.by_index(index)?.size());
+            }
+            set_archive_progress(
+                extraction_progress_id.as_deref(),
+                json!({"phase":"extracting","done":false,"percent":0,"entries":0,"total_entries":total_entries,"extracted_bytes":0,"expected_bytes":expected_bytes}),
+            );
             let mut extracted_size = 0u64;
             for index in 0..archive.len() {
                 let mut entry = archive.by_index(index)?;
@@ -2243,20 +2393,42 @@ async fn upload_archive(
                 if let Some(parent) = destination.parent() {
                     std::fs::create_dir_all(parent)?;
                 }
+                let current = entry.name().to_string();
                 let remaining = MAX_GZIP_EXTRACT_BYTES
                     .saturating_sub(extracted_size)
                     .saturating_add(1);
-                let copied = std::io::copy(
-                    &mut entry.by_ref().take(remaining),
-                    &mut std::fs::File::options()
-                        .write(true)
-                        .create_new(true)
-                        .open(&destination)?,
-                )?;
-                extracted_size = extracted_size.saturating_add(copied);
-                if extracted_size > MAX_GZIP_EXTRACT_BYTES {
-                    bail!("解壓內容超過 64 GiB 上限");
+                let mut input = entry.by_ref().take(remaining);
+                let mut output = std::fs::File::options()
+                    .write(true)
+                    .create_new(true)
+                    .open(&destination)?;
+                let mut buffer = [0u8; 64 * 1024];
+                loop {
+                    let read = input.read(&mut buffer)?;
+                    if read == 0 {
+                        break;
+                    }
+                    output.write_all(&buffer[..read])?;
+                    extracted_size = extracted_size.saturating_add(read as u64);
+                    if extracted_size > MAX_GZIP_EXTRACT_BYTES {
+                        bail!("解壓內容超過 64 GiB 上限");
+                    }
+                    let percent = if expected_bytes == 0 {
+                        100
+                    } else {
+                        (extracted_size.saturating_mul(100) / expected_bytes).min(100)
+                    };
+                    set_archive_progress(
+                        extraction_progress_id.as_deref(),
+                        json!({
+                            "phase":"extracting", "done":false, "percent":percent,
+                            "entries":index + 1, "total_entries":total_entries,
+                            "extracted_bytes":extracted_size, "expected_bytes":expected_bytes,
+                            "current":current
+                        }),
+                    );
                 }
+                output.flush()?;
             }
             extracted_size
         } else {
@@ -2268,8 +2440,7 @@ async fn upload_archive(
                 decoded_name.as_str()
             });
             let mut writer = std::fs::File::create(&decoded_path)?;
-            let mut limited = decoder
-                .by_ref()
+            let mut limited = std::io::Read::by_ref(&mut decoder)
                 .take(MAX_GZIP_EXTRACT_BYTES.saturating_add(1));
             let decoded_size = std::io::copy(&mut limited, &mut writer)?;
             writer.sync_all()?;
@@ -2305,6 +2476,12 @@ async fn upload_archive(
             decoded_size
         };
         std::fs::remove_file(&compressed)?;
+        if is_zip {
+            std::fs::write(
+                upload_dir.join(UPLOADED_SOURCE_MARKER),
+                format!("Uploaded archive: {name}\n"),
+            )?;
+        }
         std::fs::rename(&upload_dir, &target_dir)?;
         Ok(json!({
             "ok": true,
@@ -2316,8 +2493,18 @@ async fn upload_archive(
         }))
     })
     .await;
-    if result.is_err() {
-        let _ = tokio::fs::remove_dir_all(&cleanup_upload_dir).await;
+    match &result {
+        Ok(value) => set_archive_progress(
+            progress_id.as_deref(),
+            json!({"phase":"complete","done":true,"percent":100,"size":value["size"]}),
+        ),
+        Err(error) => {
+            set_archive_progress(
+                progress_id.as_deref(),
+                json!({"phase":"error","done":true,"percent":0,"error":error.to_string()}),
+            );
+            let _ = tokio::fs::remove_dir_all(&cleanup_upload_dir).await;
+        }
     }
     Ok(Json(result?))
 }
@@ -3186,10 +3373,10 @@ async fn shutdown() {
 }
 
 pub fn serve(host: &str, port: u16, browser: bool, public: bool) -> Result<()> {
-    let (admin_password, generated_password) = match std::env::var("HKGEOTILES_ADMIN_PASSWORD") {
-        Ok(password) if !password.is_empty() => (password, false),
-        _ if public => bail!("HKGEOTILES_ADMIN_PASSWORD must be set for public deployments"),
-        _ => (new_token(), true),
+    let (admin_password, generated_password) = match configured_admin_password() {
+        Some(password) => (password, false),
+        None if public => bail!("HKGEOTILES_ADMIN_PASSWORD must be set for public deployments"),
+        None => (new_token(), true),
     };
     let admin_hash = password_digest(&admin_password);
     let admin_fold_hash = password_fold_digest(&admin_password);
@@ -3217,13 +3404,19 @@ pub fn serve(host: &str, port: u16, browser: bool, public: bool) -> Result<()> {
             ip_blocks: Mutex::new(ip_blocks),
             work_dir,
         });
+        let upload_root = local_source_upload_root(&app);
+        match cleanup_stale_archive_uploads(&upload_root) {
+            Ok(0) => {}
+            Ok(count) => eprintln!("已清理 {count} 個未完成的 ZIP 上傳資料夾。"),
+            Err(error) => eprintln!("清理未完成 ZIP 上傳資料夾失敗：{error:#}"),
+        }
         let url = format!("http://127.0.0.1:{port}/");
         eprintln!(
             "HKGeotiles Tool {} — {url}  (Ctrl+C to quit)",
             env!("CARGO_PKG_VERSION")
         );
         if generated_password {
-            eprintln!("Admin password (this run only): {admin_password}");
+            eprintln!("Standalone local mode — admin access is enabled automatically.");
         }
         if browser {
             let _ = open::that_detached(&url);
@@ -3351,6 +3544,7 @@ mod tests {
             Query(UploadQuery {
                 name: "Published Map.mbtiles".into(),
                 publish: None,
+                progress: None,
             }),
             HeaderMap::new(),
             Body::from(bytes.clone()),
@@ -3378,6 +3572,7 @@ mod tests {
             Query(UploadQuery {
                 name: "cache.mbtiles.gz".into(),
                 publish: None,
+                progress: None,
             }),
             HeaderMap::new(),
             Body::from(compressed),
@@ -3427,6 +3622,7 @@ mod tests {
             Query(UploadQuery {
                 name: "districts.json".into(),
                 publish: Some("Hong Kong Districts".into()),
+                progress: None,
             }),
             HeaderMap::new(),
             Body::from(serde_json::to_vec(&document).unwrap()),
@@ -3582,6 +3778,7 @@ mod tests {
             Query(UploadQuery {
                 name: "bundle.tar.gz".into(),
                 publish: None,
+                progress: None,
             }),
             HeaderMap::new(),
             Body::from(encoder.finish().unwrap()),
@@ -3628,6 +3825,7 @@ mod tests {
             Query(UploadQuery {
                 name: "bundle.zip".into(),
                 publish: None,
+                progress: None,
             }),
             HeaderMap::new(),
             Body::from(zip_bytes),
@@ -4462,6 +4660,54 @@ mod tests {
         assert_eq!(status["scanner_events"].as_array().unwrap().len(), 1);
         assert_eq!(status["scanner_events"][0]["path"], "/.env");
         assert_eq!(status["scanner_events"][0]["blocked"], true);
+    }
+
+    #[test]
+    fn public_private_server_uses_private_local_upload_root() {
+        let app = App {
+            jobs: Jobs::default(),
+            token: new_token(),
+            lan: true,
+            port: 8765,
+            tiles: Mutex::default(),
+            tile_cache: Mutex::default(),
+            admin_hash: None,
+            admin_fold_hash: None,
+            sessions: Mutex::default(),
+            ip_blocks: Mutex::default(),
+            work_dir: PathBuf::from("/private/HK-Geotiles-Output"),
+        };
+        assert_eq!(
+            local_source_upload_root(&app),
+            PathBuf::from("/private/local")
+        );
+    }
+
+    #[test]
+    fn uploaded_source_folder_is_removed_after_mbtiles_job() {
+        let temp = tempfile::tempdir().unwrap();
+        let upload_root = temp.path().join("local");
+        let uploaded = upload_root.join("source-package");
+        std::fs::create_dir_all(&uploaded).unwrap();
+        std::fs::write(uploaded.join(UPLOADED_SOURCE_MARKER), "uploaded").unwrap();
+        std::fs::write(uploaded.join("map.tif"), b"source").unwrap();
+        let mut config = Config::default();
+        config.source = "local".into();
+        config.work = temp.path().join("HK-Geotiles-Output").display().to_string();
+        config.local_paths = vec![uploaded.display().to_string()];
+
+        let canonical_uploaded = uploaded.canonicalize().unwrap();
+        let removed = cleanup_uploaded_sources(&config, &upload_root).unwrap();
+        assert_eq!(removed, vec![canonical_uploaded]);
+        assert!(!uploaded.exists());
+    }
+
+    #[test]
+    fn only_passwordless_local_runs_use_standalone_auto_auth() {
+        assert!(standalone_auto_auth_for(false, false));
+        assert!(!standalone_auto_auth_for(false, true));
+        assert!(!standalone_auto_auth_for(true, false));
+        assert!(!standalone_auto_auth_for(true, true));
     }
 
     #[test]

@@ -7,7 +7,7 @@ const STORE = 'hkgeotiles.config.v5';
 const compactWorkspace = matchMedia('(max-width: 1024px)');
 
 const S = {
-  token: '', defaults: {}, cfg: {}, lang: localStorage.getItem('hkgeotiles.lang') || 'zh',
+  token: '', defaults: {}, cfg: {}, deploymentMode: 'standalone', uploadRoot: '', lang: localStorage.getItem('hkgeotiles.lang') || 'zh',
   catalogs: null, map: null, map3d: null, mode: null, overlay: null, lastSeq: -1, lastState: '', crop: null, indexReq: 0,
   rotating3d: false, rotationFrame: 0, rotationTime: 0, viewMode: '2d', syncingMap: false, map3dReady: false,
   overlayRefreshPending: false, scannedMbtiles: [], wfsCollections: [], customGeojsonLayers: [],
@@ -525,6 +525,13 @@ async function poll() {
 }
 
 function finished(j) {
+  if (j.cleaned_sources?.length) {
+    const removed = new Set(j.cleaned_sources);
+    S.cfg.local_paths = (S.cfg.local_paths || []).filter(path => !removed.has(path));
+    save(); writeAll();
+    $('#local-list').replaceChildren();
+    $('#local-upload-status').textContent = t(`MBTiles 完成後已刪除 ${removed.size} 個上傳圖源資料夾。`, `Deleted ${removed.size} uploaded source folder(s) after the MBTiles job.`);
+  }
   if (j.state === 'error') { toast(j.error, true); return; }
   if (j.state !== 'done') return;
   toast(t('工作完成', 'Job finished'));
@@ -764,19 +771,117 @@ function serviceEndpoint(parent, label, path) {
   parent.append(row);
 }
 
-async function uploadFile(endpoint, file, publishName = '') {
-  const authHeaders = S.token ? { 'x-app-token': S.token } : {};
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit += 1; }
+  return `${value.toFixed(unit ? 1 : 0)} ${units[unit]}`;
+}
+
+async function uploadFile(endpoint, file, publishName = '', onProgress = null, progressId = '') {
   const query = new URLSearchParams({ name: file.name });
   if (publishName.trim()) query.set('publish', publishName.trim());
-  const response = await fetch(`${endpoint}?${query}`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: { 'content-type': 'application/octet-stream', ...authHeaders },
-    body: file,
+  if (progressId) query.set('progress', progressId);
+  if (!onProgress) {
+    const authHeaders = S.token ? { 'x-app-token': S.token } : {};
+    const response = await fetch(`${endpoint}?${query}`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'content-type': 'application/octet-stream', ...authHeaders },
+      body: file,
+    });
+    const result = await response.json().catch(() => ({ error: response.statusText }));
+    if (!response.ok || result.error) throw new Error(result.error || response.statusText);
+    return result;
+  }
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open('POST', `${endpoint}?${query}`);
+    request.withCredentials = true;
+    request.setRequestHeader('content-type', 'application/octet-stream');
+    if (S.token) request.setRequestHeader('x-app-token', S.token);
+    request.upload.onprogress = event => onProgress(event.loaded, event.total || file.size);
+    request.upload.onload = () => onProgress(file.size, file.size);
+    request.onload = () => {
+      let result;
+      try { result = JSON.parse(request.responseText || '{}'); } catch { result = {}; }
+      if (request.status >= 200 && request.status < 300 && !result.error) resolve(result);
+      else reject(new Error(result.error || request.statusText || `HTTP ${request.status}`));
+    };
+    request.onerror = () => reject(new Error(t('上傳連線失敗。', 'Upload connection failed.')));
+    request.onabort = () => reject(new Error(t('已取消上傳。', 'Upload cancelled.')));
+    request.send(file);
   });
-  const result = await response.json().catch(() => ({ error: response.statusText }));
-  if (!response.ok || result.error) throw new Error(result.error || response.statusText);
-  return result;
+}
+
+async function pollArchiveProgress(id, stop, onProgress) {
+  while (!stop()) {
+    try {
+      const progress = await api(`/api/upload/progress/${encodeURIComponent(id)}`);
+      onProgress(progress);
+      if (progress.done) return;
+    } catch { /* The upload request reports terminal failures. */ }
+    await new Promise(resolve => setTimeout(resolve, 400));
+  }
+}
+
+async function uploadLocalZip(file) {
+  if (!file) return;
+  if (!file.name.toLowerCase().endsWith('.zip')) throw new Error(t('只接受 ZIP 圖源檔案。', 'Only ZIP source files are accepted.'));
+  const drop = $('#local-source-upload');
+  const status = $('#local-upload-status');
+  const progress = $('#local-upload-progress');
+  drop.setAttribute('aria-busy', 'true');
+  $('#local-upload-zip').disabled = true;
+  progress.hidden = false;
+  progress.value = 0;
+  const progressId = crypto.randomUUID().replaceAll('-', '');
+  let finished = false;
+  const poller = pollArchiveProgress(progressId, () => finished, extraction => {
+    if (extraction.phase !== 'extracting') return;
+    const percent = Number(extraction.percent) || 0;
+    progress.value = percent;
+    const current = extraction.current || t('ZIP 內容', 'ZIP contents');
+    const extracted = formatBytes(Number(extraction.extracted_bytes) || 0);
+    const expected = formatBytes(Number(extraction.expected_bytes) || 0);
+    status.textContent = t(`解壓 ZIP… ${percent}%（${extracted} / ${expected}）· ${current}`, `Extracting ZIP… ${percent}% (${extracted} / ${expected}) · ${current}`);
+  });
+  status.textContent = t(`正在上傳 ${file.name}… 0%`, `Uploading ${file.name}… 0%`);
+  try {
+    const result = await uploadFile('/api/upload/zip', file, '', (loaded, total) => {
+      const percent = Math.min(100, Math.round(loaded / Math.max(1, total) * 100));
+      if (loaded >= total) {
+        progress.removeAttribute('value');
+        status.textContent = t(`上傳完成：${file.name}。正在解壓 ZIP…`, `Upload complete: ${file.name}. Extracting ZIP…`);
+        return;
+      }
+      progress.value = percent;
+      const uploaded = formatBytes(loaded);
+      const size = formatBytes(total);
+      status.textContent = t(`正在上傳 ${file.name}… ${percent}%（${uploaded} / ${size}）`, `Uploading ${file.name}… ${percent}% (${uploaded} / ${size})`);
+    }, progressId);
+    finished = true;
+    await poller;
+    progress.value = 100;
+    const paths = Array.isArray(S.cfg.local_paths) ? S.cfg.local_paths : [];
+    if (!paths.includes(result.folder)) setCfg('local_paths', [...paths, result.folder], { write: true });
+    status.textContent = t(`ZIP 已解壓至 ${result.folder}。正在掃描 GeoTIFF…`, `ZIP extracted to ${result.folder}. Scanning GeoTIFFs…`);
+    await localScan();
+    progress.value = 100;
+    status.textContent = t(`完成：已解壓並掃描 ${result.folder}`, `Complete: extracted and scanned ${result.folder}`);
+  } catch (error) {
+    finished = true;
+    progress.hidden = true;
+    status.textContent = error.message;
+    throw error;
+  } finally {
+    finished = true;
+    await poller.catch(() => {});
+    drop.removeAttribute('aria-busy');
+    $('#local-upload-zip').disabled = false;
+  }
 }
 
 async function pickAndUpload(endpoint, inputSelector) {
@@ -1243,7 +1348,8 @@ async function loadServerStatus() {
   const state = document.createElement('b');
   state.textContent = status.status === 'online' ? t('在線', 'Online') : t('離線', 'Offline');
   const detail = document.createElement('span');
-  detail.textContent = `v${status.version} · ${status.mbtiles} MBTiles · ${Number(status.total_tiles || 0).toLocaleString()} ${t('圖磚', 'tiles')}`;
+  const mode = S.deploymentMode === 'server' ? t('伺服器模式', 'Server mode') : t('獨立版本', 'Standalone mode');
+  detail.textContent = `${mode} · v${status.version} · ${status.mbtiles} MBTiles · ${Number(status.total_tiles || 0).toLocaleString()} ${t('圖磚', 'tiles')}`;
   const suggestion = document.createElement('span');
   suggestion.textContent = status.suggestion || '';
   box.replaceChildren(state, detail, suggestion);
@@ -1762,6 +1868,9 @@ async function bootWorkspace() {
     ? sharedUi.workspace
     : localWorkspace;
   S.defaults = st.defaults;
+  S.deploymentMode = st.mode || (st.public ? 'server' : 'standalone');
+  S.uploadRoot = st.upload_root || '';
+  if (S.uploadRoot) $('#local-upload-status').textContent = t(`ZIP 圖源將儲存於：${S.uploadRoot}`, `ZIP sources will be stored in: ${S.uploadRoot}`);
   S.catalogs = { survey: [], historical: st.historical || [] };
   $('#version').textContent = 'v' + st.version;
   let saved = st.settings;
@@ -1826,6 +1935,26 @@ async function bootWorkspace() {
   $('#quality-run').onclick = guard(() => runAction('quality'));
   $('#refresh-index').onclick = guard(() => runAction('refresh'));
   $('#local-scan').onclick = guard(localScan);
+  const localUploadInput = $('#local-upload-zip-file');
+  $('#local-upload-zip').onclick = () => {
+    localUploadInput.value = '';
+    localUploadInput.click();
+  };
+  localUploadInput.onchange = guard(() => uploadLocalZip(localUploadInput.files?.[0]));
+  const localUploadDrop = $('#local-source-upload');
+  for (const eventName of ['dragenter', 'dragover']) {
+    localUploadDrop.addEventListener(eventName, event => {
+      event.preventDefault();
+      localUploadDrop.classList.add('dragging');
+    });
+  }
+  for (const eventName of ['dragleave', 'drop']) {
+    localUploadDrop.addEventListener(eventName, event => {
+      event.preventDefault();
+      localUploadDrop.classList.remove('dragging');
+    });
+  }
+  localUploadDrop.addEventListener('drop', guard(event => uploadLocalZip(event.dataTransfer?.files?.[0])));
   $('#outputs-refresh').onclick = guard(loadOutputs);
   $('#wfs-refresh').onclick = guard(loadWfsPanel);
   $('#wfs-upload').onclick = () => {
@@ -1989,6 +2118,9 @@ async function boot() {
   const session = await api('/api/auth/session');
   if (!session.authenticated) {
     applyLang();
+    $('#login-mode-hint').textContent = session.mode === 'server'
+      ? t('此伺服器要求管理員密碼。登入以管理圖磚、WFS 服務及轉磚工作。', 'This server requires an administrator password. Sign in to manage tile services, WFS, and processing jobs.')
+      : t('此獨立版本已設定管理員密碼。登入以管理圖磚、服務及轉磚工作。', 'This standalone instance has an administrator password configured. Sign in to manage tiles, services, and processing jobs.');
     const dialog = $('#admin-login');
     dialog.showModal();
     $('#admin-reveal').onclick = () => {
@@ -2009,7 +2141,7 @@ async function boot() {
       } catch (e) {
         const invalid = /password/i.test(e.message);
         error.textContent = invalid
-          ? t('密碼不正確，請使用最新 Railway 管理員密碼。', 'Incorrect password. Use the latest Railway admin password.')
+          ? t('密碼不正確，請向此伺服器管理員取得最新密碼。', 'Incorrect password. Ask the server administrator for the current password.')
           : t('登入失敗，請稍後重試。', 'Sign-in failed. Please try again.');
         error.hidden = false;
       }

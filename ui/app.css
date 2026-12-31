@@ -73,6 +73,14 @@ legend { font-size: 12.5px; color: var(--muted); margin-bottom: 6px; padding: 0;
 .chip-box { max-height: 180px; overflow: auto; }
 .chip-box small { color: var(--muted); }
 .hint { font-size: 12.5px; color: var(--muted); margin: 6px 0; }
+.local-source-upload { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 0; padding: 12px; border: 1px dashed var(--border); border-radius: var(--radius); background: var(--panel-2); }
+.local-source-upload > div { min-width: 0; }
+.local-source-upload strong, .local-source-upload .hint { display: block; }
+.local-source-upload button { flex: none; }
+.local-source-upload.dragging { border-color: var(--accent); background: var(--accent-2); }
+.local-source-upload[aria-busy="true"] { opacity: .72; }
+.local-upload-progress { display: block; width: 100%; height: 7px; margin: 7px 0; accent-color: var(--accent); }
+.local-upload-progress[hidden] { display: none; }
 details { border: 1px solid var(--border); border-radius: var(--radius); padding: 4px 12px; margin: 12px 0; background: var(--panel); }
 details[open] { padding-bottom: 12px; }
 summary { cursor: pointer; padding: 8px 0; font-weight: 600; }
@@ -399,6 +407,8 @@ dialog footer .muted { flex: 1; font-size: 12px; }
   .mini span { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
   .actions .btns { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .actions button { min-width: 0; padding-inline: 2px; }
+  .local-source-upload { align-items: stretch; flex-direction: column; }
+  .local-source-upload button { width: 100%; }
   dialog footer button { padding-inline: 9px; }
 }
 

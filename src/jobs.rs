@@ -20,6 +20,7 @@ struct Shared {
     seq: AtomicU64,
     done: AtomicU64,
     total: AtomicU64,
+    cleaned_sources: Mutex<Vec<String>>,
 }
 
 /// Handle given to running work: logging, progress and stop checks.
@@ -77,6 +78,12 @@ impl Ctx {
         self.shared.done.store(done, Ordering::Relaxed);
         self.shared.total.store(total, Ordering::Relaxed);
     }
+    pub fn cleaned_source(&self, path: &Path) {
+        self.shared
+            .cleaned_sources
+            .lock()
+            .push(path.display().to_string());
+    }
 }
 
 #[derive(Serialize, Clone, Default)]
@@ -90,6 +97,7 @@ pub struct JobStatus {
     pub seq: u64,
     pub done: u64,
     pub total: u64,
+    pub cleaned_sources: Vec<String>,
     #[serde(rename = "startedAt")]
     pub started_at: Option<String>,
 }
@@ -189,6 +197,7 @@ impl Jobs {
             s.seq = c.shared.seq.load(Ordering::Relaxed);
             s.done = c.shared.done.load(Ordering::Relaxed);
             s.total = c.shared.total.load(Ordering::Relaxed);
+            s.cleaned_sources = c.shared.cleaned_sources.lock().clone();
         }
         s
     }

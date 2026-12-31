@@ -117,12 +117,21 @@ On phones and tablets, use **Form**, **Both**, or **Map** to switch views.
 by side on wider screens. The form scrolls independently. Tap **Job status**
 to expand the plan and log without leaving the workspace.
 
-The home page is public; the tool workspace requires an administrator login.
-Local runs without `HKGEOTILES_ADMIN_PASSWORD` generate a one-run password and
-print it in the server terminal. Set that environment variable to choose a
-persistent password. Public deployments using `PORT` refuse to start unless
-the variable is set; use a long, unique password and configure it as a secret.
-Admin sessions use an HttpOnly, SameSite cookie and expire after 12 hours.
+The home page is public. In standalone mode, a loopback-only launch without
+`HKGEOTILES_ADMIN_PASSWORD` signs the local browser in automatically, so the
+packaged desktop application does not require a terminal-only password. Setting
+`HKGEOTILES_ADMIN_PASSWORD` enables password login even for a standalone
+instance. Public deployments using `PORT` always require the variable; use a
+long, unique password and configure it as a secret. Password-based admin
+sessions use an HttpOnly, SameSite cookie and expire after 12 hours.
+
+In the **Source** tab, Local GeoTIFF mode accepts an uploaded ZIP as an
+alternative to selecting existing paths. The server extracts it into its
+managed local-source storage, adds the resulting folder to the source list, and
+scans its GeoTIFF files automatically. The uploaded ZIP is removed as soon as
+extraction succeeds. After the Local GeoTIFF job successfully completes an
+MBTiles output, its temporary extracted source folder is also removed. ZIP paths
+are validated and uploads are subject to compressed and extracted size limits.
 
 Registered MBTiles outputs are served through XYZ/TileJSON and a GeoServer-style
 WMTS endpoint at `/geoserver/gwc/service/wmts`. The WFS endpoint at

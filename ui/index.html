@@ -196,6 +196,16 @@
         <textarea data-k="local_paths" data-lines rows="3" spellcheck="false"></textarea></label>
       <p class="hint" data-t="最多 10,000 個 GeoTIFF；逐幅開啟及釋放檔案，合併模式不會同時保留全部 TIFF 檔案控制代碼。|Up to 10,000 GeoTIFFs. Files are opened and released one at a time; merged mode does not retain every TIFF handle."></p>
       <div class="btns"><button type="button" class="ghost" data-browse="local_paths" data-browse-mode="append" data-t="瀏覽…|Browse…"></button><button type="button" class="ghost" id="local-scan" data-t="檢查並顯示於地圖|Scan & show on map"></button></div>
+      <div class="local-source-upload" id="local-source-upload">
+        <div>
+          <strong data-t="上傳 ZIP 圖源|Upload ZIP source"></strong>
+          <span class="hint" data-t="拖放或選取 ZIP；解壓後會自動加入並掃描。完成 MBTiles 工作後，原 ZIP 及解壓資料夾會自動刪除。|Drop or choose a ZIP. It will be extracted, added, and scanned automatically. After the MBTiles job completes, the archive and extracted folder are deleted."></span>
+        </div>
+        <button type="button" id="local-upload-zip" data-t="選取 ZIP|Choose ZIP"></button>
+      </div>
+      <progress id="local-upload-progress" class="local-upload-progress" max="100" value="0" aria-label="ZIP upload progress" hidden></progress>
+      <div id="local-upload-status" class="hint" role="status" aria-live="polite"></div>
+      <input type="file" id="local-upload-zip-file" accept=".zip,application/zip" hidden>
       <div class="row2">
         <label class="field"><span data-t="分組方式|Grouping"></span><select data-k="local_layout">
           <option value="auto" data-t="自動分組（建議）|Auto (recommended)"></option><option value="separate" data-t="逐檔 · 每檔一層|Separate · one layer per file"></option>
@@ -327,11 +337,11 @@
 
     <details class="file-upload">
       <summary data-t="其他檔案上傳|Upload other files"></summary>
-      <p class="hint" data-t="GZIP／TAR.GZ／ZIP 會上傳至 /private/local，解壓到同名資料夾。單檔上限 32 GiB。|GZIP/TAR.GZ/ZIP files are uploaded to /private/local and extracted into a named folder. Limit: 32 GiB per file."></p>
+      <p class="hint" data-t="GZIP／TAR.GZ／ZIP 會上傳至伺服器的本機圖源儲存區，解壓到同名資料夾。單檔上限 32 GiB。|GZIP/TAR.GZ/ZIP files are uploaded to the server's local-source storage and extracted into a named folder. Limit: 32 GiB per file."></p>
       <div class="btns">
         <button type="button" id="upload-mbtiles" data-t="上傳 MBTiles 到 Publish|Upload MBTiles to Publish"></button>
-        <button type="button" class="ghost" id="upload-gzip" data-t="上傳 GZIP 到 /private/local|Upload GZIP to /private/local"></button>
-        <button type="button" class="ghost" id="upload-zip" data-t="上傳 ZIP 到 /private/local|Upload ZIP to /private/local"></button>
+        <button type="button" class="ghost" id="upload-gzip" data-t="上傳 GZIP 到本機圖源儲存區|Upload GZIP to local-source storage"></button>
+        <button type="button" class="ghost" id="upload-zip" data-t="上傳 ZIP 到本機圖源儲存區|Upload ZIP to local-source storage"></button>
       </div>
       <div id="upload-status" class="hint" aria-live="polite"></div>
       <input type="file" id="upload-mbtiles-file" accept=".mbtiles,application/vnd.sqlite3" hidden>
@@ -515,7 +525,7 @@
 <dialog id="admin-login" class="login-dialog">
   <form id="login-form">
     <h2 data-t="管理員登入|Admin sign in"></h2>
-    <p class="hint" data-t="登入以管理圖磚、WFS 服務及轉磚工作。|Sign in to manage tile services, WFS, and processing jobs."></p>
+    <p id="login-mode-hint" class="hint" data-t="此伺服器要求管理員密碼。登入以管理圖磚、WFS 服務及轉磚工作。|This server requires an administrator password. Sign in to manage tile services, WFS, and processing jobs."></p>
     <label class="field"><span data-t="管理員密碼|Admin password"></span><input id="admin-password" type="password" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" required></label>
     <button type="button" id="admin-reveal" class="ghost" data-t="顯示密碼|Show password"></button>
     <p id="login-error" class="login-error" role="alert" hidden></p>
