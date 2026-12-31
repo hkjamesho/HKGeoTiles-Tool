@@ -5,7 +5,7 @@ use crate::geotiff::GeoTiff;
 use crate::jobs::Jobs;
 use crate::mbtiles::Reader;
 use crate::sources::{self, Config};
-use crate::{crop, quality};
+use crate::{blocker, crop, quality};
 use anyhow::{Context, Result, anyhow, bail};
 use async_compression::tokio::bufread::GzipEncoder;
 use axum::body::Body;
@@ -216,6 +216,10 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/geoserver/ows", get(ows))
         .layer(DefaultBodyLimit::disable())
         .layer(middleware::from_fn_with_state(app.clone(), guard))
+        .layer(middleware::from_fn_with_state(
+            Arc::new(blocker::Blocker::default()),
+            blocker::layer,
+        ))
         .with_state(app)
 }
 
