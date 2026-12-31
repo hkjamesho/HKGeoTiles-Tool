@@ -5,9 +5,10 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use parking_lot::Mutex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -52,10 +53,23 @@ struct Record {
     blocked_until: Option<Instant>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ScannerBlock {
+    pub ip: String,
+    pub expires_at: i64,
+    pub reason: String,
+}
+
 pub struct Blocker {
     records: Mutex<HashMap<IpAddr, Record>>,
     events: Mutex<VecDeque<ProbeEvent>>,
+    persistence_path: Option<PathBuf>,
+}
+
+impl Default for Blocker {
+    fn default() -> Self {
+        Self::new(None)
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -68,6 +82,43 @@ pub struct ProbeEvent {
 }
 
 impl Blocker {
+    pub fn new(work_dir: Option<&Path>) -> Self {
+        let persistence_path = work_dir.map(|dir| dir.join(".hkgeotiles-scanner-blocks.json"));
+        let mut records = HashMap::new();
+        if let Some(path) = &persistence_path {
+            let now = chrono::Utc::now().timestamp();
+            if let Some(blocks) = std::fs::read(path)
+                .ok()
+                .and_then(|data| serde_json::from_slice::<Vec<ScannerBlock>>(&data).ok())
+            {
+                for block in blocks {
+                    let Ok(ip) = block.ip.parse::<IpAddr>() else {
+                        continue;
+                    };
+                    if block.expires_at <= now {
+                        continue;
+                    }
+                    records.insert(
+                        ip,
+                        Record {
+                            probes: LIMIT,
+                            first_probe: Instant::now(),
+                            blocked_until: Some(
+                                Instant::now()
+                                    + Duration::from_secs((block.expires_at - now) as u64),
+                            ),
+                        },
+                    );
+                }
+            }
+        }
+        Self {
+            records: Mutex::new(records),
+            events: Mutex::default(),
+            persistence_path,
+        }
+    }
+
     fn blocked(&self, ip: IpAddr, now: Instant) -> bool {
         self.records
             .lock()
@@ -105,7 +156,7 @@ impl Blocker {
             blocked,
         };
         if blocked {
-            // The block runs a full window from the probe that triggered it.
+            self.persist();
             eprintln!(
                 "blocked {ip} for 24h after failed scanner probe {:?} (HTTP {status})",
                 event.path
@@ -120,6 +171,48 @@ impl Blocker {
 
     pub fn recent_events(&self) -> Vec<ProbeEvent> {
         self.events.lock().iter().rev().cloned().collect()
+    }
+
+    pub fn current_blocks(&self) -> Vec<ScannerBlock> {
+        let now = Instant::now();
+        let wall_now = chrono::Utc::now().timestamp();
+        self.records
+            .lock()
+            .iter()
+            .filter_map(|(ip, record)| {
+                let until = record.blocked_until.filter(|until| *until > now)?;
+                Some(ScannerBlock {
+                    ip: ip.to_string(),
+                    expires_at: wall_now + until.duration_since(now).as_secs() as i64,
+                    reason: "automatic scanner probe block".into(),
+                })
+            })
+            .collect()
+    }
+
+    pub fn remove(&self, ip: IpAddr) -> bool {
+        let removed = self.records.lock().remove(&ip).is_some();
+        if removed {
+            self.persist();
+        }
+        removed
+    }
+
+    fn persist(&self) {
+        let Some(path) = &self.persistence_path else {
+            return;
+        };
+        let blocks = self.current_blocks();
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let temporary = path.with_extension("json.tmp");
+        if let Err(error) =
+            std::fs::write(&temporary, serde_json::to_vec(&blocks).unwrap_or_default())
+                .and_then(|_| std::fs::rename(&temporary, path))
+        {
+            eprintln!("could not persist scanner blocks: {error}");
+        }
     }
 }
 
@@ -159,19 +252,57 @@ fn is_probe(path: &str) -> bool {
         })
 }
 
-fn in_range(ip: IpAddr, range: &str) -> bool {
-    let Some((base, bits)) = range.split_once('/') else {
-        return false;
-    };
-    let (Ok(base), Ok(bits)) = (base.parse::<IpAddr>(), bits.parse::<u32>()) else {
-        return false;
-    };
+fn range_bits(ip: IpAddr, range: &str) -> Option<u32> {
+    let (base, bits) = range.split_once('/')?;
+    let base = base.parse::<IpAddr>().ok()?;
+    let bits = bits.parse::<u32>().ok()?;
     match (ip, base) {
-        (IpAddr::V4(ip), IpAddr::V4(base)) => (u32::from(ip) ^ u32::from(base)) >> (32 - bits) == 0,
-        (IpAddr::V6(ip), IpAddr::V6(base)) => {
+        (IpAddr::V4(_), IpAddr::V4(_)) if bits <= 32 => Some(bits),
+        (IpAddr::V6(_), IpAddr::V6(_)) if bits <= 128 => Some(bits),
+        _ => None,
+    }
+}
+
+pub(crate) fn in_range(ip: IpAddr, range: &str) -> bool {
+    let Some(bits) = range_bits(ip, range) else {
+        return false;
+    };
+    let base = range.split_once('/').unwrap().0.parse::<IpAddr>().unwrap();
+    match (ip, base, bits) {
+        (IpAddr::V4(ip), IpAddr::V4(base), 0) => {
+            let _ = (ip, base);
+            true
+        }
+        (IpAddr::V4(ip), IpAddr::V4(base), bits) => {
+            (u32::from(ip) ^ u32::from(base)) >> (32 - bits) == 0
+        }
+        (IpAddr::V6(ip), IpAddr::V6(base), 0) => {
+            let _ = (ip, base);
+            true
+        }
+        (IpAddr::V6(ip), IpAddr::V6(base), bits) => {
             (u128::from(ip) ^ u128::from(base)) >> (128 - bits) == 0
         }
         _ => false,
+    }
+}
+
+pub(crate) fn ip_selector_valid(value: &str) -> bool {
+    if value.parse::<IpAddr>().is_ok() {
+        return true;
+    }
+    let Some((base, bits)) = value.split_once('/') else {
+        return false;
+    };
+    let Ok(base) = base.parse::<IpAddr>() else {
+        return false;
+    };
+    let Ok(bits) = bits.parse::<u32>() else {
+        return false;
+    };
+    match base {
+        IpAddr::V4(_) => bits <= 32,
+        IpAddr::V6(_) => bits <= 128,
     }
 }
 
@@ -234,6 +365,38 @@ mod tests {
         assert_eq!(events[0].path, "/wp-login.php");
         assert_eq!(events[0].status, 404);
         assert!(events[0].blocked);
+    }
+
+    #[test]
+    fn scanner_blocks_persist_across_restart() {
+        let temp = tempfile::tempdir().unwrap();
+        let blocker = Blocker::new(Some(temp.path()));
+        let ip: IpAddr = "203.0.113.9".parse().unwrap();
+        for index in 0..LIMIT {
+            blocker.record(
+                ip,
+                "/.env",
+                404,
+                Instant::now() + Duration::from_millis(index as u64),
+            );
+        }
+        assert!(blocker.blocked(ip, Instant::now()));
+        let restored = Blocker::new(Some(temp.path()));
+        assert!(restored.blocked(ip, Instant::now()));
+        assert_eq!(restored.current_blocks()[0].ip, ip.to_string());
+        restored.remove(ip);
+        assert!(Blocker::new(Some(temp.path())).current_blocks().is_empty());
+    }
+
+    #[test]
+    fn cidr_ranges_match_only_their_network() {
+        let inside: IpAddr = "203.0.113.25".parse().unwrap();
+        let outside: IpAddr = "203.0.114.25".parse().unwrap();
+        assert!(in_range(inside, "203.0.113.0/24"));
+        assert!(!in_range(outside, "203.0.113.0/24"));
+        assert!(in_range("2001:db8::42".parse().unwrap(), "2001:db8::/32"));
+        assert!(ip_selector_valid("203.0.113.0/24"));
+        assert!(!ip_selector_valid("203.0.113.0/33"));
     }
 
     #[test]

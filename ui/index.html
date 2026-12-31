@@ -439,7 +439,7 @@
       <p class="hint" data-t="15 分鐘內登入密碼錯誤 5 次會暫停 15 分鐘。掃描特徵路徑在 10 分鐘內錯誤 3 次會封鎖 24 小時。手動封鎖會限制整個服務並在重啟後保留。|Five failed admin sign-ins within 15 minutes trigger a 15-minute cooldown. Three failed scanner-pattern requests within 10 minutes trigger a 24-hour block. Manual blocks deny access to the whole service and persist across restarts."></p>
       <div id="security-summary" class="security-summary" aria-live="polite"></div>
       <form id="ip-block-form" class="ip-block-form">
-        <label class="field"><span data-t="IP 位址|IP address"></span><input id="block-ip" inputmode="text" autocomplete="off" spellcheck="false" placeholder="203.0.113.8" required></label>
+        <label class="field"><span data-t="IP 位址或 CIDR 範圍|IP address or CIDR range"></span><input id="block-ip" inputmode="text" autocomplete="off" spellcheck="false" placeholder="203.0.113.8 or 203.0.113.0/24" required></label>
         <label class="field"><span data-t="封鎖時間|Block duration"></span>
           <select id="block-duration">
             <option value="3600" data-t="1 小時|1 hour"></option>
@@ -456,6 +456,8 @@
       <div id="ip-block-list" class="security-list"></div>
       <h3 data-t="登入失敗|Failed sign-ins"></h3>
       <div id="login-attempt-list" class="security-list"></div>
+      <h3 data-t="自動掃描封鎖|Automatic scanner blocks"></h3>
+      <div id="scanner-block-list" class="security-list"></div>
       <h3 data-t="掃描探測記錄|Scanner probe log"></h3>
       <div id="scanner-event-list" class="security-list"></div>
     </section>

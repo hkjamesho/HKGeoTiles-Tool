@@ -1545,6 +1545,34 @@ function renderSecurity(status) {
     }
   }
 
+  const scannerBlocks = $('#scanner-block-list');
+  scannerBlocks.replaceChildren();
+  if (!status.scanner_blocks.length) {
+    scannerBlocks.textContent = t('沒有自動掃描封鎖。', 'No automatic scanner blocks.');
+  } else {
+    for (const block of status.scanner_blocks) {
+      const row = document.createElement('article');
+      row.className = 'security-row';
+      const details = document.createElement('div');
+      const address = document.createElement('b');
+      address.textContent = block.ip;
+      const meta = document.createElement('span');
+      meta.textContent = t(`到期：${new Date(block.expires_at * 1000).toLocaleString()} · 自動偵測`, `Expires: ${new Date(block.expires_at * 1000).toLocaleString()} · automatic`);
+      details.append(address, meta);
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'ghost';
+      remove.textContent = t('解除', 'Unblock');
+      remove.onclick = guard(async () => {
+        await api('/api/security/scanner-blocks', { ip: block.ip });
+        await loadSecurity();
+        toast(t('已解除自動封鎖', 'Automatic block removed'));
+      });
+      row.append(details, remove);
+      scannerBlocks.append(row);
+    }
+  }
+
   const scannerEvents = $('#scanner-event-list');
   scannerEvents.replaceChildren();
   if (!status.scanner_events.length) {

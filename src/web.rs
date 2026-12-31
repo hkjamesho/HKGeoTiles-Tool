@@ -181,6 +181,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/auth/logout", post(auth_logout))
         .route("/api/security", get(security_status))
         .route("/api/security/blocks", post(manage_ip_block))
+        .route("/api/security/scanner-blocks", post(manage_scanner_block))
         .route("/api/state", get(state))
         .route("/api/settings", post(save_settings))
         .route("/api/catalogs", post(catalogs))
@@ -230,7 +231,7 @@ pub fn router(app: Arc<App>) -> Router {
         .layer(DefaultBodyLimit::disable())
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .layer(middleware::from_fn_with_state(
-            Arc::new(blocker::Blocker::default()),
+            Arc::new(blocker::Blocker::new(Some(&app.work_dir))),
             blocker::layer,
         ))
         .with_state(app)
@@ -695,11 +696,17 @@ fn login_client(headers: &HeaderMap) -> String {
 }
 
 fn active_ip_block(app: &App, ip: &str) -> Option<IpBlock> {
-    app.ip_blocks.lock().get(ip).cloned().filter(|block| {
-        block
-            .expires_at
-            .is_none_or(|expires_at| expires_at > chrono::Utc::now().timestamp())
-    })
+    let client: IpAddr = ip.parse().ok()?;
+    let now = chrono::Utc::now().timestamp();
+    app.ip_blocks
+        .lock()
+        .values()
+        .find(|block| {
+            (block.ip.parse::<IpAddr>().ok() == Some(client)
+                || blocker::in_range(client, &block.ip))
+                && block.expires_at.is_none_or(|expires_at| expires_at > now)
+        })
+        .cloned()
 }
 
 fn login_blocked(client: &str) -> Option<u64> {
@@ -760,8 +767,10 @@ fn load_ip_blocks(work_dir: &Path) -> HashMap<String, IpBlock> {
         .unwrap_or_default()
         .into_iter()
         .filter_map(|block| {
-            let ip = block.ip.parse::<IpAddr>().ok()?.to_string();
-            Some((ip.clone(), IpBlock { ip, ..block }))
+            if !blocker::ip_selector_valid(&block.ip) {
+                return None;
+            }
+            Some((block.ip.clone(), block))
         })
         .collect()
 }
@@ -817,17 +826,32 @@ async fn security_status(
         "client_ip": client_ip(&headers),
         "attempts": attempts,
         "blocks": blocks,
+        "scanner_blocks": scanner.current_blocks(),
         "scanner_events": scanner.recent_events(),
     }))
 }
 
-async fn manage_ip_block(State(app): St, Json(body): Json<IpBlockRequest>) -> ApiResult {
+#[derive(Deserialize)]
+struct RemoveScannerBlock {
+    ip: String,
+}
+
+async fn manage_scanner_block(
+    Extension(scanner): Extension<Arc<blocker::Blocker>>,
+    Json(body): Json<RemoveScannerBlock>,
+) -> ApiResult {
     let ip = body
         .ip
-        .trim()
         .parse::<IpAddr>()
-        .map_err(|_| anyhow!("Enter a valid IPv4 or IPv6 address."))?
-        .to_string();
+        .map_err(|_| anyhow!("Enter a valid scanner-block IP address."))?;
+    Ok(Json(json!({"ok": true, "removed": scanner.remove(ip)})))
+}
+
+async fn manage_ip_block(State(app): St, Json(body): Json<IpBlockRequest>) -> ApiResult {
+    let ip = body.ip.trim().to_string();
+    if !blocker::ip_selector_valid(&ip) {
+        return Err(anyhow!("Enter a valid IP address or CIDR range.").into());
+    }
     let mut blocks = app.ip_blocks.lock();
     match body.action.as_deref().unwrap_or("add") {
         "remove" => {
@@ -4820,6 +4844,34 @@ mod tests {
         };
         assert_eq!(active_ip_block(&app, &active.ip), Some(active));
         assert_eq!(active_ip_block(&app, &expired.ip), None);
+    }
+
+    #[test]
+    fn active_ip_block_supports_cidr_ranges() {
+        let temp = tempfile::tempdir().unwrap();
+        let app = App {
+            jobs: Jobs::default(),
+            token: "token".into(),
+            lan: true,
+            port: 8765,
+            tiles: Mutex::default(),
+            tile_cache: Mutex::default(),
+            admin_hash: None,
+            admin_fold_hash: None,
+            sessions: Mutex::default(),
+            ip_blocks: Mutex::new(HashMap::from([(
+                "203.0.113.0/24".into(),
+                IpBlock {
+                    ip: "203.0.113.0/24".into(),
+                    created_at: 0,
+                    expires_at: None,
+                    reason: "test network".into(),
+                },
+            )])),
+            work_dir: temp.path().to_path_buf(),
+        };
+        assert!(active_ip_block(&app, "203.0.113.42").is_some());
+        assert!(active_ip_block(&app, "203.0.114.42").is_none());
     }
 
     #[tokio::test]
