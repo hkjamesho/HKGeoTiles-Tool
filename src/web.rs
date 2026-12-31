@@ -1045,14 +1045,21 @@ fn cleanup_uploaded_sources(config: &Config, upload_root: &Path) -> Result<Vec<P
         let Ok(canonical) = path.canonicalize() else {
             continue;
         };
-        if canonical == upload_root
-            || !canonical.starts_with(&upload_root)
-            || !canonical.join(UPLOADED_SOURCE_MARKER).is_file()
-        {
+        if canonical == upload_root || !canonical.starts_with(&upload_root) {
             continue;
         }
-        std::fs::remove_dir_all(&canonical)?;
-        removed.push(canonical);
+        let package = canonical.ancestors().find(|candidate| {
+            candidate.parent() == Some(upload_root.as_path())
+                && candidate.join(UPLOADED_SOURCE_MARKER).is_file()
+        });
+        let Some(package) = package else {
+            continue;
+        };
+        let package = package.to_path_buf();
+        if !removed.contains(&package) {
+            std::fs::remove_dir_all(&package)?;
+            removed.push(package);
+        }
     }
     Ok(removed)
 }
@@ -4703,6 +4710,17 @@ mod tests {
         let removed = cleanup_uploaded_sources(&config, &upload_root).unwrap();
         assert_eq!(removed, vec![canonical_uploaded]);
         assert!(!uploaded.exists());
+
+        let nested_upload = upload_root.join("nested-source");
+        let nested_input = nested_upload.join("top-level/maps");
+        std::fs::create_dir_all(&nested_input).unwrap();
+        std::fs::write(nested_upload.join(UPLOADED_SOURCE_MARKER), "uploaded").unwrap();
+        std::fs::write(nested_input.join("map.tif"), b"source").unwrap();
+        config.local_paths = vec![nested_input.display().to_string()];
+        let nested_canonical = nested_upload.canonicalize().unwrap();
+        let removed = cleanup_uploaded_sources(&config, &upload_root).unwrap();
+        assert_eq!(removed, vec![nested_canonical]);
+        assert!(!nested_upload.exists());
     }
 
     #[test]

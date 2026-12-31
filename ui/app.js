@@ -526,11 +526,18 @@ async function poll() {
 
 function finished(j) {
   if (j.cleaned_sources?.length) {
-    const removed = new Set(j.cleaned_sources);
-    S.cfg.local_paths = (S.cfg.local_paths || []).filter(path => !removed.has(path));
+    const removed = j.cleaned_sources;
+    const normalized = path => path.replace(/\\/g, '/').replace(/\/+$/, '');
+    S.cfg.local_paths = (S.cfg.local_paths || []).filter(path => {
+      const candidate = normalized(path);
+      return !removed.some(folder => {
+        const root = normalized(folder);
+        return candidate === root || candidate.startsWith(root + '/');
+      });
+    });
     save(); writeAll();
     $('#local-list').replaceChildren();
-    $('#local-upload-status').textContent = t(`MBTiles 完成後已刪除 ${removed.size} 個上傳圖源資料夾。`, `Deleted ${removed.size} uploaded source folder(s) after the MBTiles job.`);
+    $('#local-upload-status').textContent = t(`MBTiles 完成後已刪除 ${removed.length} 個上傳圖源資料夾。`, `Deleted ${removed.length} uploaded source folder(s) after the MBTiles job.`);
   }
   if (j.state === 'error') { toast(j.error, true); return; }
   if (j.state !== 'done') return;

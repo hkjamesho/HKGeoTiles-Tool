@@ -1915,7 +1915,14 @@ fn plan_local(c: &Config) -> Result<Vec<Group>> {
         let stem = f.file_stem().unwrap().to_string_lossy().to_string();
         let key = match c.local_layout.as_str() {
             "separate" => stem.clone(),
-            "merged" | "legacy" => c.layer_name.clone(),
+            "merged" | "legacy" => {
+                let name = c.layer_name.trim();
+                if name.is_empty() {
+                    "Local-GeoTIFF".into()
+                } else {
+                    name.to_string()
+                }
+            }
             "auto" => {
                 let anc = f
                     .ancestors()
@@ -3543,6 +3550,7 @@ mod tests {
             source: "local".into(),
             local_paths: vec![dir.path().display().to_string()],
             local_layout: "merged".into(),
+            layer_name: String::new(),
             work: dir.path().join("work").display().to_string(),
             ..Default::default()
         };
