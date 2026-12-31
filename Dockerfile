@@ -5,7 +5,6 @@ COPY Cargo.toml Cargo.lock ./
 COPY vendor ./vendor
 COPY src ./src
 COPY ui ./ui
-COPY docs ./docs
 COPY assets ./assets
 
 RUN cargo build --release --locked
