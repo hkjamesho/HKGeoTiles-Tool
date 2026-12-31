@@ -3,6 +3,7 @@
 
 pub const ATTRIBUTION: &str = "Lands Department, HKSAR Government";
 
+mod blocker;
 mod crop;
 mod geo;
 mod geotiff;
