@@ -197,6 +197,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/local/scan", post(local_scan))
         .route("/api/fs/list", post(fs_list))
         .route("/api/manage/list", post(manage_list))
+        .route("/api/manage/rename", post(manage_rename))
         .route("/api/manage/delete", post(manage_delete))
         .route("/api/manage/delete-batch", post(manage_delete_batch))
         .route("/api/manage/restore", post(manage_restore))
@@ -1196,6 +1197,13 @@ fn published_files(work: &Path) -> Vec<PathBuf> {
     files
 }
 
+fn is_published_reader_path(path: &Path) -> bool {
+    path.parent()
+        .and_then(|parent| parent.file_name())
+        .and_then(|name| name.to_str())
+        == Some("publish")
+}
+
 fn is_published_reader(reader: &Reader) -> bool {
     reader
         .path()
@@ -1808,6 +1816,69 @@ async fn manage_list(Json(b): Json<PathBody>) -> ApiResult {
     })
     .await?;
     Ok(Json(result))
+}
+
+#[derive(Deserialize)]
+struct RenamePathBody {
+    path: String,
+    name: String,
+}
+
+async fn manage_rename(State(app): St, Json(body): Json<RenamePathBody>) -> ApiResult {
+    let path = sources::expand(&body.path);
+    let original_id = tile_id(&path);
+    let name = upload_name(&body.name)?;
+    let proposed_name = name.clone();
+    let (old, new) = blocking(move || {
+        let old = trash_target(&path)?;
+        if old.is_dir() {
+            bail!("此重新命名工具只支援 MBTiles、GeoTIFF 或 GeoJSON 檔案");
+        }
+        let old_extension = old.extension().and_then(|extension| extension.to_str());
+        let new_extension = Path::new(&proposed_name)
+            .extension()
+            .and_then(|extension| extension.to_str());
+        if !matches!((old_extension, new_extension), (Some(left), Some(right)) if left.eq_ignore_ascii_case(right)) {
+            bail!("重新命名必須保留原始副檔名");
+        }
+        let parent = old.parent().ok_or_else(|| anyhow!("檔案位置無效"))?;
+        let new = parent.join(&proposed_name);
+        if new.exists() {
+            bail!("同名檔案已存在：{proposed_name}");
+        }
+        std::fs::rename(&old, &new).with_context(|| format!("無法重新命名：{}", old.display()))?;
+        Ok((old, new))
+    })
+    .await?;
+
+    let canonical_id = tile_id(&old);
+    let removed_ids = app
+        .tiles
+        .lock()
+        .iter()
+        .filter(|(id, reader)| reader.path() == old || *id == &original_id || *id == &canonical_id)
+        .map(|(id, _)| id.clone())
+        .collect::<Vec<_>>();
+    app.tiles
+        .lock()
+        .retain(|id, reader| reader.path() != old && id != &original_id && id != &canonical_id);
+    {
+        let mut cache = app.tile_cache.lock();
+        for id in removed_ids {
+            cache.invalidate(&id);
+        }
+    }
+    let registered = is_published_reader_path(&new)
+        && sources::verify_published_mbtiles(&new)
+            .and_then(|_| register(&app, &new))
+            .is_ok();
+    Ok(Json(json!({
+        "ok": true,
+        "old_path": old.display().to_string(),
+        "path": new.display().to_string(),
+        "name": new.file_name().and_then(|name| name.to_str()).unwrap_or(&name),
+        "registered": registered
+    })))
 }
 
 async fn manage_delete(State(app): St, Json(b): Json<PathBody>) -> ApiResult {
@@ -4405,6 +4476,41 @@ mod tests {
             std::fs::read(restored_folder.join("notes.txt")).unwrap(),
             b"kept with folder"
         );
+    }
+
+    #[tokio::test]
+    async fn managed_file_can_be_renamed_without_changing_type() {
+        let temp = tempfile::tempdir().unwrap();
+        let mbtiles = temp.path().join("original.mbtiles");
+        let (app, old_id) = test_app_with_format(&mbtiles, ImageFormat::Png);
+        let Json(result) = manage_rename(
+            State(app.clone()),
+            Json(RenamePathBody {
+                path: mbtiles.display().to_string(),
+                name: "renamed.mbtiles".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        let renamed = temp.path().join("renamed.mbtiles");
+        assert!(!mbtiles.exists());
+        assert!(renamed.exists());
+        assert_eq!(
+            result["path"],
+            renamed.canonicalize().unwrap().display().to_string()
+        );
+        assert!(!app.tiles.lock().contains_key(&old_id));
+
+        let result = manage_rename(
+            State(app),
+            Json(RenamePathBody {
+                path: renamed.display().to_string(),
+                name: "wrong.geojson".into(),
+            }),
+        )
+        .await;
+        assert!(result.is_err());
+        assert!(renamed.exists());
     }
 
     #[tokio::test]
