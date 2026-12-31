@@ -1158,8 +1158,45 @@ async fn server_status(State(app): St) -> Json<Value> {
     }))
 }
 
-fn tile_id(p: &Path) -> String {
+fn path_id(p: &Path) -> String {
     hex::encode(&Sha256::digest(p.display().to_string().as_bytes())[..8])
+}
+
+fn mbtiles_id(p: &Path) -> Result<String> {
+    let conn = rusqlite::Connection::open_with_flags(
+        p,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    Ok(conn
+        .query_row(
+            "SELECT value FROM metadata WHERE name='hk_geotiles_id'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .ok()
+        .filter(|id| id.len() == 16 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .unwrap_or_else(|| path_id(p)))
+}
+
+fn tile_id(p: &Path) -> String {
+    if p.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("mbtiles"))
+    {
+        mbtiles_id(p).unwrap_or_else(|_| path_id(p))
+    } else {
+        let Ok(bytes) = std::fs::read(p) else {
+            return path_id(p);
+        };
+        let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
+            return path_id(p);
+        };
+        value
+            .get("hkgeotiles_id")
+            .and_then(Value::as_str)
+            .filter(|id| id.len() == 16 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .map(str::to_string)
+            .unwrap_or_else(|| path_id(p))
+    }
 }
 
 fn find_files(dir: &Path, exts: &[&str], depth: usize, out: &mut Vec<PathBuf>) {
@@ -1326,11 +1363,16 @@ fn sync_published_services(app: &App, work: &Path) -> usize {
 
 /// Register an MBTiles file with the preview tile server and describe it.
 fn register(app: &App, p: &Path) -> Result<Value> {
-    let id = tile_id(p);
     // Reopen on every output scan. SQLite handles remain attached to the old
     // inode after atomic MBTiles replacement, so a path-only cache serves stale
     // tiles after repacking.
     let r = Arc::new(Reader::open(p)?);
+    let id = r
+        .metadata
+        .get("hk_geotiles_id")
+        .filter(|id| id.len() == 16 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .cloned()
+        .unwrap_or_else(|| tile_id(p));
     {
         let mut t = app.tiles.lock();
         t.insert(id.clone(), r.clone());
@@ -1824,11 +1866,39 @@ struct RenamePathBody {
     name: String,
 }
 
+fn update_asset_identity(path: &Path, id: &str, display_name: &str) -> Result<()> {
+    match path.extension().and_then(|extension| extension.to_str()) {
+        Some(extension) if extension.eq_ignore_ascii_case("mbtiles") => {
+            let conn = rusqlite::Connection::open(path)?;
+            conn.execute(
+                "INSERT INTO metadata(name,value) VALUES('hk_geotiles_id',?1) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
+                rusqlite::params![id],
+            )?;
+            conn.execute(
+                "INSERT INTO metadata(name,value) VALUES('name',?1) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
+                rusqlite::params![display_name],
+            )?;
+            Ok(())
+        }
+        Some(extension)
+            if extension.eq_ignore_ascii_case("geojson")
+                || extension.eq_ignore_ascii_case("json") =>
+        {
+            let mut document: Value = serde_json::from_slice(&std::fs::read(path)?)?;
+            document["hkgeotiles_id"] = json!(id);
+            std::fs::write(path, serde_json::to_vec_pretty(&document)?)?;
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
 async fn manage_rename(State(app): St, Json(body): Json<RenamePathBody>) -> ApiResult {
     let path = sources::expand(&body.path);
     let original_id = tile_id(&path);
     let name = upload_name(&body.name)?;
     let proposed_name = name.clone();
+    let persisted_id = original_id.clone();
     let (old, new) = blocking(move || {
         let old = trash_target(&path)?;
         if old.is_dir() {
@@ -1847,6 +1917,14 @@ async fn manage_rename(State(app): St, Json(body): Json<RenamePathBody>) -> ApiR
             bail!("同名檔案已存在：{proposed_name}");
         }
         std::fs::rename(&old, &new).with_context(|| format!("無法重新命名：{}", old.display()))?;
+        let display_name = new
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or(&proposed_name);
+        if let Err(error) = update_asset_identity(&new, &persisted_id, display_name) {
+            let _ = std::fs::rename(&new, &old);
+            return Err(error);
+        }
         Ok((old, new))
     })
     .await?;
@@ -2297,6 +2375,7 @@ async fn upload_geojson(
     let result = blocking(move || {
         let mut collection = normalize_geojson(serde_json::from_slice(&std::fs::read(&partial)?)?)?;
         collection["name"] = json!(public_name);
+        collection["hkgeotiles_id"] = json!(path_id(&partial));
         std::fs::write(&partial, serde_json::to_vec(&collection)?)?;
         std::fs::hard_link(&partial, &target)
             .with_context(|| format!("WFS 已有同名集合：{published_name}"))?;
@@ -4495,6 +4574,9 @@ mod tests {
         let renamed = temp.path().join("renamed.mbtiles");
         assert!(!mbtiles.exists());
         assert!(renamed.exists());
+        assert_eq!(tile_id(&renamed), old_id);
+        let renamed_reader = Reader::open(&renamed).unwrap();
+        assert_eq!(renamed_reader.metadata["name"], "renamed");
         assert_eq!(
             result["path"],
             renamed.canonicalize().unwrap().display().to_string()
