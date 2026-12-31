@@ -167,6 +167,8 @@ summary { cursor: pointer; padding: 8px 0; font-weight: 600; }
 .wfs-layer-title span { margin-top: 2px; color: var(--muted); font-size: 11px; }
 .wfs-layer-state { align-self: start; color: var(--ok); font-size: 11px; font-weight: 600; }
 .mbtiles-layer .wfs-layer-state { color: var(--accent); }
+.unpublished-layer { opacity: .85; border-left: 3px solid var(--muted); padding-left: 9px; }
+.unpublished-layer .wfs-layer-state { color: var(--muted); }
 .wfs-rename-form { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px; padding-top: 3px; }
 .wfs-rename-form input { min-width: 0; padding: 4px 7px; font-size: 12.5px; }
 .wfs-rename-form button { min-height: 30px; padding: 3px 8px; font-size: 11px; }

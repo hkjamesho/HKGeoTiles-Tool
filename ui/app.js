@@ -57,7 +57,7 @@ function applyLang() {
   $('#lang').textContent = S.lang === 'en' ? '中' : 'EN';
   if (S.catalogs) { renderHistorical(); renderSurveyYears(); renderTownEditions(); }
   if ($('#wfs-panel')) {
-    renderWfsPanel(S.wfsCollections, S.scannedMbtiles);
+    renderWfsPanel(S.wfsCollections, S.scannedMbtiles, S.unpublishedAssets || []);
     renderCustomGeojsonLayers();
   }
   if ($('.pane[data-pane="security"]')?.classList.contains('active')) guard(loadSecurity)();
@@ -645,7 +645,9 @@ function manageRow(item, trashed) {
     const restore = document.createElement('button');
     restore.type = 'button';
     restore.className = 'ghost';
-    restore.textContent = t('還原', 'Restore');
+    restore.textContent = /\.(?:mbtiles|geojson|json)$/i.test(item.name)
+      ? t('還原並發布', 'Restore & publish')
+      : t('還原', 'Restore');
     restore.onclick = guard(async () => {
       await api('/api/manage/restore', { path: item.path });
       await Promise.all([loadManagedFiles(), loadOutputs(), loadWfsPanel()]);
@@ -729,7 +731,7 @@ async function loadOutputs() {
     outputsScanning = false;
   }
   S.scannedMbtiles = j.outputs;
-  renderWfsPanel(S.wfsCollections, S.scannedMbtiles);
+  renderWfsPanel(S.wfsCollections, S.scannedMbtiles, S.unpublishedAssets || []);
   const outputs = mergeOpened(j.outputs);
   if (!outputs.length) {
     if (S.overlay) removeOverlay();
@@ -970,7 +972,7 @@ function wfsEndpointRow(parent, label, path) {
   parent.append(row);
 }
 
-function renderWfsPanel(collections = [], mbtiles = []) {
+function renderWfsPanel(collections = [], mbtiles = [], unpublished = []) {
   const endpoints = $('#wfs-endpoints');
   const layers = $('#wfs-layers');
   if (!endpoints || !layers) return;
@@ -979,11 +981,13 @@ function renderWfsPanel(collections = [], mbtiles = []) {
   wfsEndpointRow(endpoints, 'Vector', '/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=hkgeotiles%3Auploaded_features&OUTPUTFORMAT=application%2Fgeo%2Bjson');
   const publishedCount = collections.length + mbtiles.length;
   $('#wfs-count').textContent = t(`${mbtiles.length} 個 MBTiles · ${collections.length} 個 GeoJSON/WFS`, `${mbtiles.length} MBTiles · ${collections.length} GeoJSON/WFS`);
-  if (!publishedCount) {
-    layers.innerHTML = `<div class="wfs-empty">${t('尚未發布 MBTiles 或 GeoJSON。', 'No MBTiles or GeoJSON published yet.')}</div>`;
-    return;
-  }
   const rows = [];
+  if (!publishedCount) {
+    const empty = document.createElement('div');
+    empty.className = 'wfs-empty';
+    empty.textContent = t('尚未發布 MBTiles 或 GeoJSON。', 'No MBTiles or GeoJSON published yet.');
+    rows.push(empty);
+  }
   for (const output of mbtiles) {
     const row = document.createElement('div');
     row.className = 'wfs-layer mbtiles-layer';
@@ -1108,6 +1112,49 @@ function renderWfsPanel(collections = [], mbtiles = []) {
     row.append(title, state, renamePanel, actions);
     rows.push(row);
   }
+  for (const asset of unpublished) {
+    const row = document.createElement('div');
+    row.className = 'wfs-layer unpublished-layer';
+    const title = document.createElement('div');
+    title.className = 'wfs-layer-title';
+    const name = document.createElement('b');
+    name.textContent = asset.name;
+    const meta = document.createElement('span');
+    meta.textContent = `${t('未發布', 'Unpublished')} · ${fmtBytes(asset.size)}`;
+    title.append(name, meta);
+    const state = document.createElement('span');
+    state.className = 'wfs-layer-state';
+    state.textContent = t('可重新發布', 'Ready to publish');
+    const actions = document.createElement('div');
+    actions.className = 'wfs-layer-actions';
+    const publish = document.createElement('button');
+    publish.type = 'button';
+    publish.className = 'primary';
+    publish.textContent = t('發布', 'Publish');
+    publish.onclick = guard(async () => {
+      publish.disabled = true;
+      try {
+        await api('/api/manage/restore', { path: asset.path });
+        await Promise.all([loadOutputs(), loadWfsPanel(), loadManagedFiles()]);
+        toast(t(`已重新發布 ${asset.name}`, `Republished ${asset.name}`));
+      } finally {
+        publish.disabled = false;
+      }
+    });
+    const purge = document.createElement('button');
+    purge.type = 'button';
+    purge.className = 'danger';
+    purge.textContent = t('永久刪除', 'Delete forever');
+    purge.onclick = guard(async () => {
+      if (!confirm(t(`永久刪除「${asset.name}」？此操作無法還原。`, `Permanently delete “${asset.name}”? This cannot be undone.`))) return;
+      await api('/api/manage/purge', { path: asset.path });
+      await Promise.all([loadWfsPanel(), loadManagedFiles()]);
+      toast(t('已永久刪除', 'Permanently deleted'));
+    });
+    actions.append(publish, purge);
+    row.append(title, state, actions);
+    rows.push(row);
+  }
   layers.replaceChildren(...rows);
 }
 
@@ -1116,11 +1163,23 @@ async function loadWfsPanel() {
   live.dataset.state = '';
   live.lastElementChild.textContent = t('檢查中', 'Checking');
   try {
-    const collectionResult = await api('/api/wfs/collections');
+    const listOrEmpty = async path => {
+      try { return await api('/api/manage/list', { path }); }
+      catch { return { trash: [] }; }
+    };
+    const [collectionResult, publishFiles, wfsFiles] = await Promise.all([
+      api('/api/wfs/collections'),
+      listOrEmpty(`${S.cfg.work}/publish`),
+      listOrEmpty(`${S.cfg.work}/wfs`),
+    ]);
     S.wfsCollections = Array.isArray(collectionResult.collections) ? collectionResult.collections : [];
+    const unpublished = [...publishFiles.trash, ...wfsFiles.trash]
+      .filter(item => !item.directory && /\.(?:mbtiles|geojson|json)$/i.test(item.name))
+      .sort((left, right) => left.name.localeCompare(right.name));
+    S.unpublishedAssets = unpublished;
     live.dataset.state = 'online';
     live.lastElementChild.textContent = t('服務在線', 'Online');
-    renderWfsPanel(S.wfsCollections, S.scannedMbtiles);
+    renderWfsPanel(S.wfsCollections, S.scannedMbtiles, unpublished);
   } catch (error) {
     live.dataset.state = 'error';
     live.lastElementChild.textContent = t('無法連線', 'Unavailable');
