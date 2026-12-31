@@ -1886,6 +1886,7 @@ fn update_asset_identity(path: &Path, id: &str, display_name: &str) -> Result<()
         {
             let mut document: Value = serde_json::from_slice(&std::fs::read(path)?)?;
             document["hkgeotiles_id"] = json!(id);
+            document["name"] = json!(display_name);
             std::fs::write(path, serde_json::to_vec_pretty(&document)?)?;
             Ok(())
         }
@@ -1930,6 +1931,11 @@ async fn manage_rename(State(app): St, Json(body): Json<RenamePathBody>) -> ApiR
     .await?;
 
     let canonical_id = tile_id(&old);
+    let was_registered = app
+        .tiles
+        .lock()
+        .keys()
+        .any(|id| id == &original_id || id == &canonical_id);
     let removed_ids = app
         .tiles
         .lock()
@@ -1946,10 +1952,22 @@ async fn manage_rename(State(app): St, Json(body): Json<RenamePathBody>) -> ApiR
             cache.invalidate(&id);
         }
     }
-    let registered = is_published_reader_path(&new)
-        && sources::verify_published_mbtiles(&new)
+    let registered = if was_registered {
+        register(&app, &new).is_ok()
+    } else if is_published_reader_path(&new) {
+        sources::verify_published_mbtiles(&new)
             .and_then(|_| register(&app, &new))
-            .is_ok();
+            .is_ok()
+    } else {
+        false
+    };
+    if new
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("mbtiles"))
+    {
+        refresh_published_services(&app);
+    }
     Ok(Json(json!({
         "ok": true,
         "old_path": old.display().to_string(),
@@ -4558,6 +4576,53 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn published_geojson_file_rename_updates_wfs_title_and_preserves_id() {
+        let temp = tempfile::tempdir().unwrap();
+        let wfs = temp.path().join("wfs");
+        std::fs::create_dir_all(&wfs).unwrap();
+        let path = wfs.join("boundaries.geojson");
+        std::fs::write(
+            &path,
+            serde_json::to_vec(&json!({
+                "type": "FeatureCollection",
+                "name": "Boundary layer",
+                "hkgeotiles_id": "0123456789abcdef",
+                "features": []
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let app = Arc::new(App {
+            jobs: Jobs::default(),
+            token: "token".into(),
+            lan: false,
+            port: 8765,
+            tiles: Mutex::default(),
+            tile_cache: Mutex::default(),
+            admin_hash: None,
+            admin_fold_hash: None,
+            sessions: Mutex::default(),
+            ip_blocks: Mutex::default(),
+            work_dir: temp.path().to_path_buf(),
+        });
+        let _ = manage_rename(
+            State(app.clone()),
+            Json(RenamePathBody {
+                path: path.display().to_string(),
+                name: "districts.geojson".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        let renamed = wfs.join("districts.geojson");
+        let metadata = geojson_collection_path(temp.path(), &renamed).unwrap();
+        assert_eq!(metadata["id"], "0123456789abcdef");
+        assert_eq!(metadata["name"], "districts");
+        let capabilities = wfs_capabilities("http://localhost/wfs", temp.path());
+        assert!(capabilities.contains("<wfs:Title>districts</wfs:Title>"));
+    }
+
+    #[tokio::test]
     async fn managed_file_can_be_renamed_without_changing_type() {
         let temp = tempfile::tempdir().unwrap();
         let mbtiles = temp.path().join("original.mbtiles");
@@ -4577,11 +4642,17 @@ mod tests {
         assert_eq!(tile_id(&renamed), old_id);
         let renamed_reader = Reader::open(&renamed).unwrap();
         assert_eq!(renamed_reader.metadata["name"], "renamed");
+        let capabilities = wmts_capabilities(&app, "http://localhost/wmts");
+        assert!(capabilities.contains("<ows:Title>renamed</ows:Title>"));
+        assert!(capabilities.contains(&format!("<ows:Identifier>{old_id}</ows:Identifier>")));
+        let wms_capabilities = wms_capabilities(&app, "http://localhost/wms");
+        assert!(wms_capabilities.contains("<Title>renamed</Title>"));
         assert_eq!(
             result["path"],
             renamed.canonicalize().unwrap().display().to_string()
         );
-        assert!(!app.tiles.lock().contains_key(&old_id));
+        assert!(result["registered"] == true);
+        assert!(app.tiles.lock().contains_key(&old_id));
 
         let result = manage_rename(
             State(app),
