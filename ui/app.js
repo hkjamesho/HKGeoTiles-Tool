@@ -1310,6 +1310,30 @@ function renderSecurity(status) {
       attempts.append(row);
     }
   }
+
+  const scannerEvents = $('#scanner-event-list');
+  scannerEvents.replaceChildren();
+  if (!status.scanner_events.length) {
+    scannerEvents.textContent = t('沒有掃描探測記錄。', 'No scanner probes recorded.');
+  } else {
+    for (const event of status.scanner_events) {
+      const row = document.createElement('article');
+      row.className = 'security-row';
+      const details = document.createElement('div');
+      const address = document.createElement('b');
+      address.textContent = event.ip;
+      const meta = document.createElement('span');
+      const occurredAt = new Date(event.timestamp * 1000).toLocaleString();
+      meta.textContent = event.blocked
+        ? t(`已封鎖 · ${occurredAt} · HTTP ${event.status}`, `Blocked · ${occurredAt} · HTTP ${event.status}`)
+        : t(`記錄 · ${occurredAt} · HTTP ${event.status}`, `Recorded · ${occurredAt} · HTTP ${event.status}`);
+      const path = document.createElement('code');
+      path.textContent = event.path;
+      details.append(address, meta, path);
+      row.append(details);
+      scannerEvents.append(row);
+    }
+  }
 }
 
 async function loadSecurity() {
@@ -1953,7 +1977,10 @@ async function bootWorkspace() {
   setInterval(() => {
     if ($('.tabs button[data-tab="output"]')?.classList.contains('active')) guard(loadOutputs)();
   }, 5000);
-  setInterval(() => guard(loadServerStatus)(), 15000);
+  setInterval(() => {
+    guard(loadServerStatus)();
+    if ($('.tabs button[data-tab="security"]')?.classList.contains('active')) guard(loadSecurity)();
+  }, 15000);
   poll();
 }
 

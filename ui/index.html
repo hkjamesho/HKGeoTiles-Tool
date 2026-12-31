@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="/ui/vendor/maplibre-gl.css">
 <link rel="stylesheet" href="/ui/app.css">
 <script src="/ui/vendor/maplibre-gl.js" defer></script>
-<script src="/ui/app.js?v=5.3.11" defer></script>
+<script src="/ui/app.js?v=5.3.12" defer></script>
 </head>
 <body>
 <header class="top">
@@ -425,7 +425,7 @@
         </div>
         <button type="button" class="ghost" id="security-refresh" title="Refresh security status" aria-label="Refresh security status">↻</button>
       </header>
-      <p class="hint" data-t="登入密碼錯誤 5 次會暫停 15 分鐘。手動封鎖會限制該 IP 存取整個服務，並在重啟後保留。|Five failed admin sign-ins trigger a 15-minute cooldown. Manual blocks deny that IP access to the whole service and persist across restarts."></p>
+      <p class="hint" data-t="登入密碼錯誤 5 次會暫停 15 分鐘。符合掃描特徵的路徑首次回應錯誤即封鎖 24 小時。手動封鎖會限制該 IP 存取整個服務，並在重啟後保留。|Five failed admin sign-ins trigger a 15-minute cooldown. The first failed request to a scanner-pattern path triggers a 24-hour block. Manual blocks deny that IP access to the whole service and persist across restarts."></p>
       <div id="security-summary" class="security-summary" aria-live="polite"></div>
       <form id="ip-block-form" class="ip-block-form">
         <label class="field"><span data-t="IP 位址|IP address"></span><input id="block-ip" inputmode="text" autocomplete="off" spellcheck="false" placeholder="203.0.113.8" required></label>
@@ -445,6 +445,8 @@
       <div id="ip-block-list" class="security-list"></div>
       <h3 data-t="登入失敗|Failed sign-ins"></h3>
       <div id="login-attempt-list" class="security-list"></div>
+      <h3 data-t="掃描探測記錄|Scanner probe log"></h3>
+      <div id="scanner-event-list" class="security-list"></div>
     </section>
   </section>
   </div>

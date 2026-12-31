@@ -9,7 +9,7 @@ use crate::{blocker, crop, quality};
 use anyhow::{Context, Result, anyhow, bail};
 use async_compression::tokio::bufread::GzipEncoder;
 use axum::body::Body;
-use axum::extract::{DefaultBodyLimit, Path as AxPath, Query, Request, State};
+use axum::extract::{DefaultBodyLimit, Extension, Path as AxPath, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -757,7 +757,11 @@ fn save_ip_blocks(work_dir: &Path, blocks: &HashMap<String, IpBlock>) -> Result<
     Ok(())
 }
 
-async fn security_status(State(app): St, headers: HeaderMap) -> Json<Value> {
+async fn security_status(
+    State(app): St,
+    Extension(scanner): Extension<Arc<blocker::Blocker>>,
+    headers: HeaderMap,
+) -> Json<Value> {
     let now = chrono::Utc::now().timestamp();
     let mut attempts: Vec<Value> = login_failures()
         .lock()
@@ -789,7 +793,12 @@ async fn security_status(State(app): St, headers: HeaderMap) -> Json<Value> {
         .cloned()
         .collect();
     blocks.sort_by(|left, right| left.ip.cmp(&right.ip));
-    Json(json!({"client_ip": client_ip(&headers), "attempts": attempts, "blocks": blocks}))
+    Json(json!({
+        "client_ip": client_ip(&headers),
+        "attempts": attempts,
+        "blocks": blocks,
+        "scanner_events": scanner.recent_events(),
+    }))
 }
 
 async fn manage_ip_block(State(app): St, Json(body): Json<IpBlockRequest>) -> ApiResult {
@@ -4423,6 +4432,36 @@ mod tests {
         .await;
         assert!(result.is_err());
         assert!(active_ip_block(&app, "203.0.113.13").is_none());
+    }
+
+    #[tokio::test]
+    async fn security_status_includes_recent_scanner_events() {
+        let temp = tempfile::tempdir().unwrap();
+        let app = Arc::new(App {
+            jobs: Jobs::default(),
+            token: "launch".into(),
+            lan: true,
+            port: 8765,
+            tiles: Mutex::default(),
+            tile_cache: Mutex::default(),
+            admin_hash: None,
+            admin_fold_hash: None,
+            sessions: Mutex::default(),
+            ip_blocks: Mutex::default(),
+            work_dir: temp.path().to_path_buf(),
+        });
+        let scanner = Arc::new(blocker::Blocker::default());
+        scanner.record(
+            "203.0.113.7".parse().unwrap(),
+            "/.env",
+            StatusCode::NOT_FOUND.as_u16(),
+            Instant::now(),
+        );
+
+        let Json(status) = security_status(State(app), Extension(scanner), HeaderMap::new()).await;
+        assert_eq!(status["scanner_events"].as_array().unwrap().len(), 1);
+        assert_eq!(status["scanner_events"][0]["path"], "/.env");
+        assert_eq!(status["scanner_events"][0]["blocked"], true);
     }
 
     #[test]

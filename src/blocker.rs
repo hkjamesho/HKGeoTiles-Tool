@@ -5,16 +5,18 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use parking_lot::Mutex;
-use std::collections::HashMap;
+use serde::Serialize;
+use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Failed probes after which an address is blocked.
-const LIMIT: u32 = 10;
+const LIMIT: u32 = 1;
 /// How long probes are counted, and how long a block lasts.
 const WINDOW: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_TRACKED: usize = 8192;
+const MAX_EVENTS: usize = 100;
 
 /// A proxy address is shared by many visitors, so it must never be blocked itself.
 const CLOUDFLARE: &[&str] = &[
@@ -48,43 +50,88 @@ struct Record {
 }
 
 #[derive(Default)]
-pub struct Blocker(Mutex<HashMap<IpAddr, Record>>);
+pub struct Blocker {
+    records: Mutex<HashMap<IpAddr, Record>>,
+    events: Mutex<VecDeque<ProbeEvent>>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct ProbeEvent {
+    pub ip: String,
+    pub path: String,
+    pub status: u16,
+    pub timestamp: i64,
+    pub blocked: bool,
+}
 
 impl Blocker {
     fn blocked(&self, ip: IpAddr, now: Instant) -> bool {
-        self.0
+        self.records
             .lock()
             .get(&ip)
             .is_some_and(|r| r.probes >= LIMIT && now.duration_since(r.since) < WINDOW)
     }
 
-    fn record(&self, ip: IpAddr, now: Instant) {
-        let mut records = self.0.lock();
-        if records.len() >= MAX_TRACKED && !records.contains_key(&ip) {
-            records.retain(|_, r| now.duration_since(r.since) < WINDOW);
-            if records.len() >= MAX_TRACKED {
-                records.retain(|_, r| r.probes >= LIMIT);
+    pub(crate) fn record(&self, ip: IpAddr, path: &str, status: u16, now: Instant) {
+        let blocked = {
+            let mut records = self.records.lock();
+            if records.len() >= MAX_TRACKED && !records.contains_key(&ip) {
+                records.retain(|_, r| now.duration_since(r.since) < WINDOW);
+                if records.len() >= MAX_TRACKED {
+                    records.retain(|_, r| r.probes >= LIMIT);
+                }
+                if records.len() >= MAX_TRACKED {
+                    false
+                } else {
+                    record_probe(&mut records, ip, now)
+                }
+            } else {
+                record_probe(&mut records, ip, now)
             }
-            if records.len() >= MAX_TRACKED {
-                return;
-            }
+        };
+        let event = ProbeEvent {
+            ip: ip.to_string(),
+            path: path.chars().take(200).collect(),
+            status,
+            timestamp: chrono::Utc::now().timestamp(),
+            blocked,
+        };
+        if blocked {
+            // The block runs a full window from the probe that triggered it.
+            eprintln!(
+                "blocked {ip} for 24h after failed scanner probe {:?} (HTTP {status})",
+                event.path
+            );
         }
-        let record = records.entry(ip).or_insert(Record {
+        let mut events = self.events.lock();
+        if events.len() == MAX_EVENTS {
+            events.pop_front();
+        }
+        events.push_back(event);
+    }
+
+    pub fn recent_events(&self) -> Vec<ProbeEvent> {
+        self.events.lock().iter().rev().cloned().collect()
+    }
+}
+
+fn record_probe(records: &mut HashMap<IpAddr, Record>, ip: IpAddr, now: Instant) -> bool {
+    let record = records.entry(ip).or_insert(Record {
+        probes: 0,
+        since: now,
+    });
+    if now.duration_since(record.since) >= WINDOW {
+        *record = Record {
             probes: 0,
             since: now,
-        });
-        if now.duration_since(record.since) >= WINDOW {
-            *record = Record {
-                probes: 0,
-                since: now,
-            };
-        }
-        record.probes += 1;
-        if record.probes == LIMIT {
-            // The block runs a full window from the probe that triggered it.
-            record.since = now;
-            eprintln!("blocked {ip} for 24h after {LIMIT} probes");
-        }
+        };
+    }
+    record.probes = record.probes.saturating_add(1);
+    if record.probes == LIMIT {
+        record.since = now;
+        true
+    } else {
+        record.probes >= LIMIT && now.duration_since(record.since) < WINDOW
     }
 }
 
@@ -127,18 +174,20 @@ pub(crate) fn client_ip(headers: &HeaderMap) -> Option<IpAddr> {
     }
 }
 
-pub async fn layer(State(blocker): State<Arc<Blocker>>, req: Request, next: Next) -> Response {
+pub async fn layer(State(blocker): State<Arc<Blocker>>, mut req: Request, next: Next) -> Response {
+    req.extensions_mut().insert(blocker.clone());
     let Some(ip) = client_ip(req.headers()) else {
         return next.run(req).await;
     };
     if blocker.blocked(ip, Instant::now()) {
         return (StatusCode::FORBIDDEN, "blocked").into_response();
     }
-    let probe = is_probe(req.uri().path());
+    let path = req.uri().path().to_string();
+    let probe = is_probe(&path);
     let response = next.run(req).await;
     // Only failures count, so a real file or tile never adds to the total.
     if probe && response.status().is_client_error() {
-        blocker.record(ip, Instant::now());
+        blocker.record(ip, &path, response.status().as_u16(), Instant::now());
     }
     response
 }
@@ -156,17 +205,19 @@ mod tests {
     }
 
     #[test]
-    fn blocks_on_the_tenth_probe_then_expires() {
+    fn blocks_on_the_first_probe_then_expires() {
         let blocker = Blocker::default();
         let ip: IpAddr = "203.0.113.7".parse().unwrap();
         let start = Instant::now();
-        for _ in 0..LIMIT - 1 {
-            blocker.record(ip, start);
-        }
-        assert!(!blocker.blocked(ip, start));
-        blocker.record(ip, start);
+        blocker.record(ip, "/.env", 404, start);
         assert!(blocker.blocked(ip, start));
         assert!(!blocker.blocked(ip, start + WINDOW));
+        let events = blocker.recent_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].ip, ip.to_string());
+        assert_eq!(events[0].path, "/.env");
+        assert_eq!(events[0].status, 404);
+        assert!(events[0].blocked);
     }
 
     #[test]

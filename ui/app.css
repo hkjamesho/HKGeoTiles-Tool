@@ -108,6 +108,7 @@ summary { cursor: pointer; padding: 8px 0; font-weight: 600; }
 .security-row > div { display: grid; min-width: 0; gap: 2px; }
 .security-row b, .security-row span, .security-row small { overflow-wrap: anywhere; }
 .security-row span, .security-row small { color: var(--muted); font-size: 12px; }
+.security-row code { color: var(--muted); font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
 .security-row button { flex: none; padding: 4px 9px; }
 .wfs-panel { margin-bottom: 14px; border: 1px solid var(--border); border-top: 3px solid var(--accent); border-radius: 8px; padding: 14px; background: var(--panel); }
 .wfs-heading, .wfs-section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
