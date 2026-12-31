@@ -10,9 +10,41 @@ const S = {
   token: '', defaults: {}, cfg: {}, lang: localStorage.getItem('hkgeotiles.lang') || 'zh',
   catalogs: null, map: null, map3d: null, mode: null, overlay: null, lastSeq: -1, lastState: '', crop: null, indexReq: 0,
   rotating3d: false, rotationFrame: 0, rotationTime: 0, viewMode: '2d', syncingMap: false, map3dReady: false,
-  overlayRefreshPending: false, scannedMbtiles: [], wfsCollections: [],
+  overlayRefreshPending: false, scannedMbtiles: [], wfsCollections: [], customGeojsonLayers: [],
   wfsPendingFile: null,
 };
+
+const CUSTOM_GEOJSON_DB = 'hkgeotiles.custom-layers';
+const CUSTOM_GEOJSON_STORE = 'geojson';
+let customGeojsonDb = null;
+
+async function openCustomGeojsonDb() {
+  if (customGeojsonDb) return customGeojsonDb;
+  customGeojsonDb = new Promise((resolve, reject) => {
+    const request = indexedDB.open(CUSTOM_GEOJSON_DB, 1);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(CUSTOM_GEOJSON_STORE)) db.createObjectStore(CUSTOM_GEOJSON_STORE, { keyPath: 'id' });
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(new Error('IndexedDB is unavailable'));
+  });
+  return customGeojsonDb;
+}
+
+async function customGeojsonTransaction(mode, operation) {
+  const db = await openCustomGeojsonDb();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(CUSTOM_GEOJSON_STORE, mode);
+    const request = operation(transaction.objectStore(CUSTOM_GEOJSON_STORE));
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error('GeoJSON storage failed'));
+  });
+}
+
+const readCustomGeojsonLayers = () => customGeojsonTransaction('readonly', store => store.getAll());
+const putCustomGeojsonLayer = layer => customGeojsonTransaction('readwrite', store => store.put(layer));
+const deleteCustomGeojsonLayer = id => customGeojsonTransaction('readwrite', store => store.delete(id));
 
 // ---------------------------------------------------------------- i18n
 const t = (zh, en) => (S.lang === 'en' ? en : zh);
@@ -24,7 +56,11 @@ function applyLang() {
   $$('[data-tp]').forEach(el => { el.placeholder = pick(el.dataset.tp); });
   $('#lang').textContent = S.lang === 'en' ? '中' : 'EN';
   if (S.catalogs) { renderHistorical(); renderSurveyYears(); renderTownEditions(); }
-  if ($('#wfs-panel')) renderWfsPanel(S.wfsCollections);
+  if ($('#wfs-panel')) {
+    renderWfsPanel(S.wfsCollections);
+    renderCustomGeojsonLayers();
+  }
+  if ($('.pane[data-pane="security"]')?.classList.contains('active')) guard(loadSecurity)();
   updateZoomHint();
   if (S.map) setBasemap();
 }
@@ -299,6 +335,7 @@ function initMap() {
     m.addLayer({ id: 'tile-line', type: 'line', source: 'tile', paint: { 'line-color': COLORS.tile, 'line-width': 2.5 } });
     setBasemap();
     loadIndex(); updateSelection();
+    guard(loadCustomGeojsonLayers)();
   });
 
   const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 8 });
@@ -918,6 +955,223 @@ async function loadWfsPanel() {
   }
 }
 
+const CUSTOM_GEOJSON_COLORS = ['#e8590c', '#1971c2', '#2f9e44', '#c2255c', '#0ca678', '#7048e8', '#d9480f'];
+const customGeojsonSource = id => `custom-geojson-${id}`;
+const customGeojsonLayerIds = id => ['fill', 'line', 'point'].map(kind => `${customGeojsonSource(id)}-${kind}`);
+
+function normalizeCustomGeojson(value) {
+  if (!value || typeof value !== 'object') throw new Error(t('GeoJSON 格式無效', 'Invalid GeoJSON'));
+  if (value.type === 'FeatureCollection') {
+    if (!Array.isArray(value.features)) throw new Error(t('GeoJSON 缺少 features', 'GeoJSON is missing features'));
+    const features = value.features.filter(feature => feature?.type === 'Feature' && feature.geometry);
+    if (!features.length) throw new Error(t('GeoJSON 沒有有效 features', 'GeoJSON contains no valid features'));
+    return { type: 'FeatureCollection', features };
+  }
+  if (value.type === 'Feature' && value.geometry) return { type: 'FeatureCollection', features: [value] };
+  if (typeof value.type === 'string' && value.type !== 'Feature') return { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: value }] };
+  throw new Error(t('只支援 GeoJSON FeatureCollection、Feature 或 Geometry', 'Expected a GeoJSON FeatureCollection, Feature, or geometry'));
+}
+
+function customGeojsonBounds(data) {
+  const bounds = new maplibregl.LngLatBounds();
+  const addCoordinates = coordinates => {
+    if (Array.isArray(coordinates) && coordinates.length >= 2 && coordinates.every(Number.isFinite)) {
+      bounds.extend([coordinates[0], coordinates[1]]);
+      return;
+    }
+    if (Array.isArray(coordinates)) coordinates.forEach(addCoordinates);
+  };
+  data.features.forEach(feature => {
+    const geometry = feature?.geometry;
+    if (!geometry) return;
+    if (geometry.type === 'GeometryCollection') geometry.geometries?.forEach(item => addCoordinates(item.coordinates));
+    else addCoordinates(geometry.coordinates);
+  });
+  return bounds.isEmpty() ? null : bounds;
+}
+
+function showCustomGeojsonPopup(event, layer) {
+  const properties = event.features?.[0]?.properties || {};
+  const lines = Object.entries(properties)
+    .filter(([key]) => !key.startsWith('_'))
+    .slice(0, 6)
+    .map(([key, value]) => `${key}: ${String(value)}`);
+  new maplibregl.Popup({ closeButton: true, maxWidth: '280px' })
+    .setLngLat(event.lngLat)
+    .setHTML(`<b>${esc(layer.name)}</b>${lines.length ? `<div>${lines.map(esc).join('<br>')}</div>` : ''}`)
+    .addTo(S.map);
+}
+
+function addCustomGeojsonMapLayer(layer) {
+  const map = S.map;
+  if (!map?.isStyleLoaded()) return;
+  const sourceId = customGeojsonSource(layer.id);
+  const [fillId, lineId, pointId] = customGeojsonLayerIds(layer.id);
+  if (map.getSource(sourceId)) return;
+  map.addSource(sourceId, { type: 'geojson', data: layer.data });
+  map.addLayer({
+    id: fillId, type: 'fill', source: sourceId,
+    filter: ['==', ['geometry-type'], 'Polygon'],
+    paint: { 'fill-color': layer.color, 'fill-opacity': 0.2 },
+    layout: { visibility: layer.visible ? 'visible' : 'none' },
+  });
+  map.addLayer({
+    id: lineId, type: 'line', source: sourceId,
+    filter: ['in', ['geometry-type'], ['literal', ['Polygon', 'LineString']]],
+    paint: { 'line-color': layer.color, 'line-width': 2, 'line-opacity': 0.95 },
+    layout: { visibility: layer.visible ? 'visible' : 'none' },
+  });
+  map.addLayer({
+    id: pointId, type: 'circle', source: sourceId,
+    filter: ['==', ['geometry-type'], 'Point'],
+    paint: { 'circle-color': layer.color, 'circle-radius': 5, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.5 },
+    layout: { visibility: layer.visible ? 'visible' : 'none' },
+  });
+  for (const layerId of [fillId, lineId, pointId]) {
+    map.on('click', layerId, event => showCustomGeojsonPopup(event, layer));
+    map.on('mouseenter', layerId, () => { map.getCanvas().style.cursor = 'pointer'; });
+    map.on('mouseleave', layerId, () => { map.getCanvas().style.cursor = ''; });
+  }
+}
+
+function removeCustomGeojsonMapLayer(id) {
+  const map = S.map;
+  if (!map) return;
+  customGeojsonLayerIds(id).forEach(layerId => { if (map.getLayer(layerId)) map.removeLayer(layerId); });
+  const sourceId = customGeojsonSource(id);
+  if (map.getSource(sourceId)) map.removeSource(sourceId);
+}
+
+async function setCustomGeojsonVisibility(layer, visible) {
+  layer.visible = visible;
+  const visibility = visible ? 'visible' : 'none';
+  customGeojsonLayerIds(layer.id).forEach(layerId => {
+    if (S.map?.getLayer(layerId)) S.map.setLayoutProperty(layerId, 'visibility', visibility);
+  });
+  await putCustomGeojsonLayer(layer);
+  renderCustomGeojsonLayers();
+}
+
+function renderCustomGeojsonLayers() {
+  const list = $('#custom-geojson-layers');
+  if (!list) return;
+  if (!S.customGeojsonLayers.length) {
+    list.innerHTML = `<div class="wfs-empty">${t('此裝置尚未載入 GeoJSON。', 'No GeoJSON files loaded on this device.')}</div>`;
+    return;
+  }
+  const rows = S.customGeojsonLayers.map(layer => {
+    const row = document.createElement('div');
+    row.className = 'custom-geojson-row';
+    const swatch = document.createElement('span');
+    swatch.className = 'custom-geojson-swatch';
+    swatch.style.background = layer.color;
+    const title = document.createElement('div');
+    title.className = 'custom-geojson-title';
+    const name = document.createElement('b');
+    name.textContent = layer.name;
+    const meta = document.createElement('span');
+    meta.textContent = `${layer.filename} · ${Number(layer.features || layer.data.features.length).toLocaleString()} ${t('features', 'features')} · ${fmtBytes(layer.size)}`;
+    title.append(name, meta);
+    const toggle = document.createElement('input');
+    toggle.type = 'checkbox';
+    toggle.checked = layer.visible;
+    toggle.setAttribute('aria-label', t(`顯示 ${layer.name}`, `Show ${layer.name}`));
+    toggle.onchange = guard(() => setCustomGeojsonVisibility(layer, toggle.checked));
+    const actions = document.createElement('div');
+    actions.className = 'custom-geojson-actions';
+    const zoom = document.createElement('button');
+    zoom.type = 'button';
+    zoom.textContent = t('縮放', 'Zoom');
+    zoom.onclick = () => {
+      const bounds = customGeojsonBounds(layer.data);
+      if (!bounds) return toast(t('此圖層沒有可縮放的座標', 'This layer has no coordinates to zoom to'), true);
+      revealMap();
+      S.map.fitBounds(bounds, { padding: 48, maxZoom: 18, duration: 500 });
+    };
+    const download = document.createElement('button');
+    download.type = 'button';
+    download.textContent = t('下載', 'Download');
+    download.onclick = () => {
+      const url = URL.createObjectURL(new Blob([JSON.stringify(layer.data)], { type: 'application/geo+json' }));
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = layer.filename;
+      anchor.click();
+      URL.revokeObjectURL(url);
+    };
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'danger';
+    remove.textContent = t('移除', 'Remove');
+    remove.onclick = guard(async () => {
+      if (!confirm(t(`從此裝置移除「${layer.name}」？`, `Remove “${layer.name}” from this device?`))) return;
+      await deleteCustomGeojsonLayer(layer.id);
+      removeCustomGeojsonMapLayer(layer.id);
+      S.customGeojsonLayers = S.customGeojsonLayers.filter(item => item.id !== layer.id);
+      renderCustomGeojsonLayers();
+    });
+    actions.append(zoom, download, remove);
+    row.append(swatch, title, toggle, actions);
+    return row;
+  });
+  list.replaceChildren(...rows);
+}
+
+async function loadCustomGeojsonLayers() {
+  const stored = await readCustomGeojsonLayers();
+  S.customGeojsonLayers = stored.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+  S.customGeojsonLayers.forEach(addCustomGeojsonMapLayer);
+  renderCustomGeojsonLayers();
+}
+
+async function importCustomGeojsonFiles(fileList) {
+  const files = [...fileList].filter(file => /\.(?:geojson|json)$/i.test(file.name));
+  if (!files.length) throw new Error(t('請選取 .geojson 或 .json 檔案', 'Choose .geojson or .json files'));
+  const status = $('#custom-geojson-status');
+  const drop = $('#custom-geojson-drop');
+  drop.setAttribute('aria-busy', 'true');
+  status.classList.remove('error');
+  const imported = [];
+  try {
+    for (const file of files) {
+      status.textContent = t(`正在載入 ${file.name}…`, `Loading ${file.name}…`);
+      const data = normalizeCustomGeojson(JSON.parse(await file.text()));
+      const layer = {
+        id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+        name: file.name.replace(/\.(?:geojson|json)$/i, ''),
+        filename: file.name,
+        data,
+        features: data.features.length,
+        size: file.size,
+        visible: true,
+        color: CUSTOM_GEOJSON_COLORS[S.customGeojsonLayers.length % CUSTOM_GEOJSON_COLORS.length],
+        createdAt: Date.now(),
+      };
+      await putCustomGeojsonLayer(layer);
+      S.customGeojsonLayers.push(layer);
+      addCustomGeojsonMapLayer(layer);
+      imported.push(layer);
+    }
+    renderCustomGeojsonLayers();
+    if (imported.length === 1) {
+      const bounds = customGeojsonBounds(imported[0].data);
+      if (bounds) {
+        revealMap();
+        S.map.fitBounds(bounds, { padding: 48, maxZoom: 18, duration: 500 });
+      }
+    }
+    status.textContent = t(`已在此裝置載入 ${imported.length} 個圖層`, `Loaded ${imported.length} layer(s) on this device`);
+  } catch (error) {
+    status.classList.add('error');
+    status.textContent = error instanceof SyntaxError
+      ? t('GeoJSON 不是有效 JSON', 'GeoJSON is not valid JSON')
+      : error.message;
+    throw error;
+  } finally {
+    drop.removeAttribute('aria-busy');
+  }
+}
+
 function stageWfsDataset(file) {
   if (!file) return;
   const isMbtiles = /\.mbtiles$/i.test(file.name);
@@ -929,6 +1183,7 @@ function stageWfsDataset(file) {
     ? t('向量 GeoJSON', 'Vector GeoJSON')
     : t('影像 MBTiles', 'Raster MBTiles');
   $('#wfs-publish-name-field').hidden = !isGeojson;
+  $('#wfs-add-local').hidden = !isGeojson;
   $('#wfs-publish-name').value = file.name.replace(/\.(?:geojson|json)$/i, '');
   $('#wfs-staged').hidden = false;
   $('#wfs-upload-status').textContent = isGeojson
@@ -940,6 +1195,7 @@ function stageWfsDataset(file) {
 function clearWfsDataset() {
   S.wfsPendingFile = null;
   $('#wfs-staged').hidden = true;
+  $('#wfs-add-local').hidden = true;
   $('#wfs-upload-file').value = '';
 }
 
@@ -991,6 +1247,73 @@ async function loadServerStatus() {
   const suggestion = document.createElement('span');
   suggestion.textContent = status.suggestion || '';
   box.replaceChildren(state, detail, suggestion);
+}
+
+function renderSecurity(status) {
+  const summary = $('#security-summary');
+  summary.textContent = status.client_ip
+    ? t(`目前連線 IP：${status.client_ip}`, `Current connection IP: ${status.client_ip}`)
+    : t('目前連線 IP 無法辨識', 'Current connection IP unavailable');
+  const blocks = $('#ip-block-list');
+  blocks.replaceChildren();
+  if (!status.blocks.length) {
+    blocks.textContent = t('沒有手動封鎖的 IP。', 'No manually blocked IPs.');
+  } else {
+    for (const block of status.blocks) {
+      const row = document.createElement('article');
+      row.className = 'security-row';
+      const details = document.createElement('div');
+      const address = document.createElement('b');
+      address.textContent = block.ip;
+      const meta = document.createElement('span');
+      meta.textContent = block.expires_at
+        ? t(`到期：${new Date(block.expires_at * 1000).toLocaleString()}`, `Expires: ${new Date(block.expires_at * 1000).toLocaleString()}`)
+        : t('永久封鎖', 'Permanent');
+      details.append(address, meta);
+      if (block.reason) {
+        const reason = document.createElement('small');
+        reason.textContent = block.reason;
+        details.append(reason);
+      }
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'ghost';
+      remove.textContent = t('解除', 'Unblock');
+      remove.onclick = guard(async () => {
+        await api('/api/security/blocks', { action: 'remove', ip: block.ip });
+        await loadSecurity();
+        toast(t('已解除封鎖', 'IP block removed'));
+      });
+      row.append(details, remove);
+      blocks.append(row);
+    }
+  }
+
+  const attempts = $('#login-attempt-list');
+  attempts.replaceChildren();
+  if (!status.attempts.length) {
+    attempts.textContent = t('沒有登入失敗記錄。', 'No failed sign-ins recorded.');
+  } else {
+    for (const attempt of status.attempts) {
+      const row = document.createElement('article');
+      row.className = 'security-row';
+      const details = document.createElement('div');
+      const address = document.createElement('b');
+      address.textContent = attempt.ip;
+      const meta = document.createElement('span');
+      const lastFailed = new Date(attempt.last_failed_at * 1000).toLocaleString();
+      meta.textContent = attempt.blocked_seconds
+        ? t(`${attempt.failures} 次失敗 · 暫停 ${attempt.blocked_seconds} 秒`, `${attempt.failures} failures · cooldown ${attempt.blocked_seconds}s`)
+        : t(`${attempt.failures} 次失敗 · 最近 ${lastFailed}`, `${attempt.failures} failures · last ${lastFailed}`);
+      details.append(address, meta);
+      row.append(details);
+      attempts.append(row);
+    }
+  }
+}
+
+async function loadSecurity() {
+  renderSecurity(await api('/api/security'));
 }
 
 function renderServiceLayers(outputs) {
@@ -1438,6 +1761,22 @@ async function bootWorkspace() {
     $('.side').classList.toggle('tools-active', b.dataset.tab === 'tools');
     if (b.dataset.tab === 'output') guard(loadOutputs)();
     if (b.dataset.tab === 'tools') guard(loadWfsPanel)();
+    if (b.dataset.tab === 'security') guard(loadSecurity)();
+  });
+  $('#security-refresh').onclick = guard(loadSecurity);
+  $('#ip-block-form').onsubmit = guard(async event => {
+    event.preventDefault();
+    const ip = $('#block-ip').value.trim();
+    const status = await api('/api/security');
+    if (ip === status.client_ip && !confirm(t('這是目前管理員連線 IP。封鎖後目前連線將失去存取。繼續？', 'This is your current admin IP. Blocking it will cut off this session. Continue?'))) return;
+    await api('/api/security/blocks', {
+      ip,
+      duration_seconds: Number($('#block-duration').value),
+      reason: $('#block-reason').value.trim(),
+    });
+    $('#ip-block-form').reset();
+    await loadSecurity();
+    toast(t('IP 已封鎖', 'IP blocked'));
   });
   $('#lang').onclick = () => { S.lang = S.lang === 'en' ? 'zh' : 'en'; localStorage.setItem('hkgeotiles.lang', S.lang); applyLang(); scheduleSettingsSave(); };
   $('#theme').onclick = () => { const d = document.documentElement; d.dataset.theme = d.dataset.theme === 'dark' ? 'light' : 'dark'; localStorage.setItem('hkgeotiles.theme', d.dataset.theme); S.map?.setPaintProperty('bg', 'background-color', d.dataset.theme === 'dark' ? '#11161c' : '#eef1f4'); scheduleSettingsSave(); };
@@ -1472,10 +1811,38 @@ async function bootWorkspace() {
     input.click();
   };
   $('#wfs-publish').onclick = guard(() => uploadWfsDataset());
+  $('#wfs-add-local').onclick = guard(async () => {
+    if (!S.wfsPendingFile) return;
+    await importCustomGeojsonFiles([S.wfsPendingFile]);
+    clearWfsDataset();
+    $('.file-manager').open = true;
+    $('#custom-geojson-title').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  });
   $('#wfs-cancel').onclick = () => {
     clearWfsDataset();
     $('#wfs-upload-status').textContent = '';
   };
+  const customChoose = $('#custom-geojson-choose');
+  const customInput = $('#custom-geojson-file');
+  customChoose.onclick = () => {
+    customInput.value = '';
+    customInput.click();
+  };
+  customInput.onchange = guard(() => importCustomGeojsonFiles(customInput.files));
+  const customDrop = $('#custom-geojson-drop');
+  for (const eventName of ['dragenter', 'dragover']) {
+    customDrop.addEventListener(eventName, event => {
+      event.preventDefault();
+      customDrop.classList.add('dragging');
+    });
+  }
+  for (const eventName of ['dragleave', 'drop']) {
+    customDrop.addEventListener(eventName, event => {
+      event.preventDefault();
+      customDrop.classList.remove('dragging');
+    });
+  }
+  customDrop.addEventListener('drop', guard(event => importCustomGeojsonFiles(event.dataTransfer.files)));
   const wfsDrop = $('#wfs-drop');
   for (const eventName of ['dragenter', 'dragover']) {
     wfsDrop.addEventListener(eventName, event => {

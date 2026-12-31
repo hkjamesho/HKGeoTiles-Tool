@@ -117,7 +117,7 @@ fn in_range(ip: IpAddr, range: &str) -> bool {
 
 /// The visitor's address as reported by Railway's edge (`x-real-ip`), or by
 /// Cloudflare when the request came through it. `None` is never blocked.
-fn client_ip(headers: &HeaderMap) -> Option<IpAddr> {
+pub(crate) fn client_ip(headers: &HeaderMap) -> Option<IpAddr> {
     let parse = |name: &str| -> Option<IpAddr> { headers.get(name)?.to_str().ok()?.parse().ok() };
     let peer = parse("x-real-ip")?;
     if CLOUDFLARE.iter().any(|range| in_range(peer, range)) {

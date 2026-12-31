@@ -19,11 +19,11 @@ use futures_util::StreamExt;
 use image::{DynamicImage, ImageFormat, RgbaImage, imageops};
 use parking_lot::Mutex;
 use rust_embed::RustEmbed;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -85,6 +85,7 @@ pub struct App {
     admin_hash: Option<[u8; 32]>,
     admin_fold_hash: Option<[u8; 32]>,
     sessions: Mutex<HashMap<String, Instant>>,
+    ip_blocks: Mutex<HashMap<String, IpBlock>>,
     work_dir: PathBuf,
 }
 
@@ -129,6 +130,15 @@ async fn guard(State(app): St, req: Request, next: Next) -> Response {
     if !app.lan && !matches!(name, "127.0.0.1" | "localhost" | "[::1]") {
         return (StatusCode::FORBIDDEN, "host not allowed").into_response();
     }
+    if let Some(ip) = client_ip(req.headers()) {
+        if let Some(block) = active_ip_block(&app, &ip) {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({"error": "access blocked", "reason": block.reason})),
+            )
+                .into_response();
+        }
+    }
     let auth_public = matches!(path, "/api/auth/login" | "/api/auth/session");
     let admin_path = path.starts_with("/api/") || path.starts_with("/quality/");
     if admin_path && !auth_public && !has_session(&app, req.headers()) {
@@ -170,6 +180,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/auth/login", post(auth_login))
         .route("/api/auth/session", get(auth_session))
         .route("/api/auth/logout", post(auth_logout))
+        .route("/api/security", get(security_status))
+        .route("/api/security/blocks", post(manage_ip_block))
         .route("/api/state", get(state))
         .route("/api/settings", post(save_settings))
         .route("/api/catalogs", post(catalogs))
@@ -642,6 +654,23 @@ struct LoginBody {
 struct LoginFailures {
     count: u8,
     blocked_until: Option<Instant>,
+    last_failed_at: i64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+struct IpBlock {
+    ip: String,
+    created_at: i64,
+    expires_at: Option<i64>,
+    reason: String,
+}
+
+#[derive(Deserialize)]
+struct IpBlockRequest {
+    action: Option<String>,
+    ip: String,
+    duration_seconds: Option<u64>,
+    reason: Option<String>,
 }
 
 fn login_failures() -> &'static Mutex<HashMap<String, LoginFailures>> {
@@ -649,15 +678,20 @@ fn login_failures() -> &'static Mutex<HashMap<String, LoginFailures>> {
     FAILURES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+fn client_ip(headers: &HeaderMap) -> Option<String> {
+    blocker::client_ip(headers).map(|ip| ip.to_string())
+}
+
 fn login_client(headers: &HeaderMap) -> String {
-    headers
-        .get("x-forwarded-for")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split(',').next())
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or("local")
-        .to_string()
+    client_ip(headers).unwrap_or_else(|| "local".to_string())
+}
+
+fn active_ip_block(app: &App, ip: &str) -> Option<IpBlock> {
+    app.ip_blocks.lock().get(ip).cloned().filter(|block| {
+        block
+            .expires_at
+            .is_none_or(|expires_at| expires_at > chrono::Utc::now().timestamp())
+    })
 }
 
 fn login_blocked(client: &str) -> Option<u64> {
@@ -677,6 +711,7 @@ fn record_login_failure(client: &str) {
     let mut failures = login_failures().lock();
     let entry = failures.entry(client.to_string()).or_default();
     entry.count = entry.count.saturating_add(1);
+    entry.last_failed_at = chrono::Utc::now().timestamp();
     if entry.count >= 5 {
         entry.blocked_until = Some(Instant::now() + Duration::from_secs(15 * 60));
     }
@@ -687,8 +722,125 @@ fn record_login_failure(client: &str) {
             LoginFailures {
                 count: 1,
                 blocked_until: None,
+                last_failed_at: chrono::Utc::now().timestamp(),
             },
         );
+    }
+}
+
+fn ip_blocks_path(work_dir: &Path) -> PathBuf {
+    work_dir.join(".hkgeotiles-ip-blocks.json")
+}
+
+fn load_ip_blocks(work_dir: &Path) -> HashMap<String, IpBlock> {
+    let Ok(data) = std::fs::read(ip_blocks_path(work_dir)) else {
+        return HashMap::new();
+    };
+    serde_json::from_slice::<Vec<IpBlock>>(&data)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|block| {
+            let ip = block.ip.parse::<IpAddr>().ok()?.to_string();
+            Some((ip.clone(), IpBlock { ip, ..block }))
+        })
+        .collect()
+}
+
+fn save_ip_blocks(work_dir: &Path, blocks: &HashMap<String, IpBlock>) -> Result<()> {
+    std::fs::create_dir_all(work_dir)?;
+    let path = ip_blocks_path(work_dir);
+    let temp_path = path.with_extension("json.tmp");
+    let mut values: Vec<_> = blocks.values().cloned().collect();
+    values.sort_by(|left, right| left.ip.cmp(&right.ip));
+    std::fs::write(&temp_path, serde_json::to_vec_pretty(&values)?)?;
+    std::fs::rename(temp_path, path)?;
+    Ok(())
+}
+
+async fn security_status(State(app): St, headers: HeaderMap) -> Json<Value> {
+    let now = chrono::Utc::now().timestamp();
+    let mut attempts: Vec<Value> = login_failures()
+        .lock()
+        .iter()
+        .filter(|(_, entry)| entry.count > 0)
+        .map(|(ip, entry)| {
+            json!({
+                "ip": ip,
+                "failures": entry.count,
+                "last_failed_at": entry.last_failed_at,
+                "blocked_seconds": entry.blocked_until
+                    .map(|until| until.saturating_duration_since(Instant::now()).as_secs())
+                    .filter(|seconds| *seconds > 0)
+                    .unwrap_or(0),
+            })
+        })
+        .collect();
+    attempts.sort_by(|left, right| {
+        right["last_failed_at"]
+            .as_i64()
+            .cmp(&left["last_failed_at"].as_i64())
+    });
+    attempts.truncate(100);
+    let mut blocks: Vec<IpBlock> = app
+        .ip_blocks
+        .lock()
+        .values()
+        .filter(|block| block.expires_at.is_none_or(|expires_at| expires_at > now))
+        .cloned()
+        .collect();
+    blocks.sort_by(|left, right| left.ip.cmp(&right.ip));
+    Json(json!({"client_ip": client_ip(&headers), "attempts": attempts, "blocks": blocks}))
+}
+
+async fn manage_ip_block(State(app): St, Json(body): Json<IpBlockRequest>) -> ApiResult {
+    let ip = body
+        .ip
+        .trim()
+        .parse::<IpAddr>()
+        .map_err(|_| anyhow!("Enter a valid IPv4 or IPv6 address."))?
+        .to_string();
+    let mut blocks = app.ip_blocks.lock();
+    match body.action.as_deref().unwrap_or("add") {
+        "remove" => {
+            let removed = blocks.remove(&ip);
+            if let Err(error) = save_ip_blocks(&app.work_dir, &blocks) {
+                if let Some(block) = removed {
+                    blocks.insert(ip, block);
+                }
+                return Err(error.into());
+            }
+            Ok(Json(json!({"ok": true, "removed": removed.is_some()})))
+        }
+        "add" => {
+            let duration = body.duration_seconds.unwrap_or(86_400);
+            if duration > 365 * 24 * 60 * 60 {
+                return Err(anyhow!("Block duration cannot exceed 365 days.").into());
+            }
+            let now = chrono::Utc::now().timestamp();
+            let block = IpBlock {
+                ip: ip.clone(),
+                created_at: now,
+                expires_at: (duration > 0).then_some(now + duration as i64),
+                reason: body
+                    .reason
+                    .unwrap_or_default()
+                    .trim()
+                    .chars()
+                    .take(200)
+                    .collect(),
+            };
+            let previous = blocks.insert(ip.clone(), block.clone());
+            if let Err(error) = save_ip_blocks(&app.work_dir, &blocks) {
+                if let Some(previous) = previous {
+                    blocks.insert(ip, previous);
+                } else {
+                    blocks.remove(&ip);
+                }
+                return Err(error.into());
+            }
+            Ok(Json(json!({"ok": true, "block": block})))
+        }
+        _ => Err(anyhow!("Action must be add or remove.").into()),
     }
 }
 
@@ -3041,6 +3193,8 @@ pub fn serve(host: &str, port: u16, browser: bool, public: bool) -> Result<()> {
             .await
             .map_err(|e| anyhow!("無法使用 {addr}：{e}（可改用 --port）"))?;
         let port = listener.local_addr()?.port();
+        let work_dir = sources::Config::default().work_dir();
+        let ip_blocks = load_ip_blocks(&work_dir);
         let app = Arc::new(App {
             jobs: Jobs::default(),
             token: new_token(),
@@ -3051,7 +3205,8 @@ pub fn serve(host: &str, port: u16, browser: bool, public: bool) -> Result<()> {
             admin_hash: Some(admin_hash),
             admin_fold_hash: Some(admin_fold_hash),
             sessions: Mutex::default(),
-            work_dir: sources::Config::default().work_dir(),
+            ip_blocks: Mutex::new(ip_blocks),
+            work_dir,
         });
         let url = format!("http://127.0.0.1:{port}/");
         eprintln!(
@@ -3064,7 +3219,7 @@ pub fn serve(host: &str, port: u16, browser: bool, public: bool) -> Result<()> {
         if browser {
             let _ = open::that_detached(&url);
         }
-        let published = sync_published_services(&app, &sources::Config::default().work_dir());
+        let published = sync_published_services(&app, &app.work_dir);
         if published > 0 {
             eprintln!("已從 publish 發布 {published} 個 MBTiles 至服務");
         }
@@ -3084,7 +3239,7 @@ pub fn serve_mbtiles(file: &Path, port: u16, lan: bool) -> Result<()> {
     rt.block_on(async move {
         let host = if lan { "0.0.0.0" } else { "127.0.0.1" };
         let listener = tokio::net::TcpListener::bind(format!("{host}:{port}")).await?;
-        let app = Arc::new(App { jobs: Jobs::default(), token: new_token(), lan, port, tiles: Mutex::default(), tile_cache: Mutex::default(), admin_hash: None, admin_fold_hash: None, sessions: Mutex::default(), work_dir: PathBuf::from("/tmp/hkgeotiles-single-file") });
+        let app = Arc::new(App { jobs: Jobs::default(), token: new_token(), lan, port, tiles: Mutex::default(), tile_cache: Mutex::default(), admin_hash: None, admin_fold_hash: None, sessions: Mutex::default(), ip_blocks: Mutex::default(), work_dir: PathBuf::from("/tmp/hkgeotiles-single-file") });
         let info = register(&app, &p)?;
         eprintln!("Serving {} ({} tiles)", p.display(), app.tiles.lock().values().next().map(|r| r.count().unwrap_or(0)).unwrap_or(0));
         eprintln!("XYZ:      http://{host}:{port}{}", info["xyz"].as_str().unwrap_or(""));
@@ -3151,6 +3306,7 @@ mod tests {
             admin_hash: None,
             admin_fold_hash: None,
             sessions: Mutex::default(),
+            ip_blocks: Mutex::default(),
             work_dir: PathBuf::from("/tmp/hkgeotiles-unused-work"),
         });
         let output = register(&app, path).unwrap();
@@ -3176,6 +3332,7 @@ mod tests {
             admin_hash: None,
             admin_fold_hash: None,
             sessions: Mutex::default(),
+            ip_blocks: Mutex::default(),
             work_dir: temp.path().join("HK-Geotiles-Output"),
         });
 
@@ -3242,6 +3399,7 @@ mod tests {
             admin_hash: None,
             admin_fold_hash: None,
             sessions: Mutex::default(),
+            ip_blocks: Mutex::default(),
             work_dir: temp.path().join("HK-Geotiles-Output"),
         });
         let document = json!({
@@ -3391,6 +3549,7 @@ mod tests {
             admin_hash: None,
             admin_fold_hash: None,
             sessions: Mutex::default(),
+            ip_blocks: Mutex::default(),
             work_dir: temp.path().join("HK-Geotiles-Output"),
         });
         let mut tar_bytes = Vec::new();
@@ -3441,6 +3600,7 @@ mod tests {
             admin_hash: None,
             admin_fold_hash: None,
             sessions: Mutex::default(),
+            ip_blocks: Mutex::default(),
             work_dir: temp.path().join("HK-Geotiles-Output"),
         });
         let mut archive = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -3491,6 +3651,7 @@ mod tests {
             admin_hash: None,
             admin_fold_hash: None,
             sessions: Mutex::default(),
+            ip_blocks: Mutex::default(),
             work_dir: temp.path().to_path_buf(),
         });
         register(&app, &path).unwrap();
@@ -3898,6 +4059,7 @@ mod tests {
                 admin_hash: None,
                 admin_fold_hash: None,
                 sessions: Mutex::default(),
+                ip_blocks: Mutex::default(),
                 work_dir: temp.path().to_path_buf(),
             });
             let output = register(&app, &path).unwrap();
@@ -3965,6 +4127,7 @@ mod tests {
             admin_hash: None,
             admin_fold_hash: None,
             sessions: Mutex::default(),
+            ip_blocks: Mutex::default(),
             work_dir: PathBuf::from("/tmp/hkgeotiles-unused-work"),
         });
         let output = register(&app, &path).unwrap();
@@ -4138,6 +4301,131 @@ mod tests {
     }
 
     #[test]
+    fn client_ip_uses_and_normalizes_the_proxy_reported_address() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-real-ip", HeaderValue::from_static("2001:0db8::1"));
+        assert_eq!(client_ip(&headers).as_deref(), Some("2001:db8::1"));
+    }
+
+    #[test]
+    fn manual_ip_blocks_persist_and_ignore_expired_entries() {
+        let temp = tempfile::tempdir().unwrap();
+        let active = IpBlock {
+            ip: "203.0.113.8".into(),
+            created_at: 100,
+            expires_at: None,
+            reason: "scanner traffic".into(),
+        };
+        let expired = IpBlock {
+            ip: "203.0.113.9".into(),
+            created_at: 100,
+            expires_at: Some(101),
+            reason: String::new(),
+        };
+        let blocks = HashMap::from([
+            (active.ip.clone(), active.clone()),
+            (expired.ip.clone(), expired.clone()),
+        ]);
+        save_ip_blocks(temp.path(), &blocks).unwrap();
+        assert_eq!(load_ip_blocks(temp.path()), blocks);
+
+        let app = App {
+            jobs: Jobs::default(),
+            token: "launch".into(),
+            lan: true,
+            port: 8765,
+            tiles: Mutex::default(),
+            tile_cache: Mutex::default(),
+            admin_hash: None,
+            admin_fold_hash: None,
+            sessions: Mutex::default(),
+            ip_blocks: Mutex::new(blocks),
+            work_dir: temp.path().to_path_buf(),
+        };
+        assert_eq!(active_ip_block(&app, &active.ip), Some(active));
+        assert_eq!(active_ip_block(&app, &expired.ip), None);
+    }
+
+    #[tokio::test]
+    async fn admin_can_add_and_remove_a_persistent_ip_block() {
+        let temp = tempfile::tempdir().unwrap();
+        let app = Arc::new(App {
+            jobs: Jobs::default(),
+            token: "launch".into(),
+            lan: true,
+            port: 8765,
+            tiles: Mutex::default(),
+            tile_cache: Mutex::default(),
+            admin_hash: None,
+            admin_fold_hash: None,
+            sessions: Mutex::default(),
+            ip_blocks: Mutex::default(),
+            work_dir: temp.path().to_path_buf(),
+        });
+        let Json(added) = manage_ip_block(
+            State(app.clone()),
+            Json(IpBlockRequest {
+                action: None,
+                ip: "203.0.113.12".into(),
+                duration_seconds: Some(0),
+                reason: Some("repeated scanner requests".into()),
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(added["block"]["expires_at"], Value::Null);
+        assert!(active_ip_block(&app, "203.0.113.12").is_some());
+        assert!(load_ip_blocks(temp.path()).contains_key("203.0.113.12"));
+
+        let Json(removed) = manage_ip_block(
+            State(app.clone()),
+            Json(IpBlockRequest {
+                action: Some("remove".into()),
+                ip: "203.0.113.12".into(),
+                duration_seconds: None,
+                reason: None,
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(removed["removed"], true);
+        assert!(active_ip_block(&app, "203.0.113.12").is_none());
+        assert!(!load_ip_blocks(temp.path()).contains_key("203.0.113.12"));
+    }
+
+    #[tokio::test]
+    async fn failed_ip_block_persistence_does_not_activate_the_block() {
+        let temp = tempfile::tempdir().unwrap();
+        let work_dir = temp.path().join("not-a-directory");
+        std::fs::write(&work_dir, b"file").unwrap();
+        let app = Arc::new(App {
+            jobs: Jobs::default(),
+            token: "launch".into(),
+            lan: true,
+            port: 8765,
+            tiles: Mutex::default(),
+            tile_cache: Mutex::default(),
+            admin_hash: None,
+            admin_fold_hash: None,
+            sessions: Mutex::default(),
+            ip_blocks: Mutex::default(),
+            work_dir,
+        });
+        let result = manage_ip_block(
+            State(app.clone()),
+            Json(IpBlockRequest {
+                action: None,
+                ip: "203.0.113.13".into(),
+                duration_seconds: Some(0),
+                reason: None,
+            }),
+        )
+        .await;
+        assert!(result.is_err());
+        assert!(active_ip_block(&app, "203.0.113.13").is_none());
+    }
+
+    #[test]
     fn admin_password_accepts_case_spacing_and_fullwidth_characters() {
         let configured = "Secret@5354";
         let app = App {
@@ -4150,6 +4438,7 @@ mod tests {
             admin_hash: Some(password_digest(configured)),
             admin_fold_hash: Some(password_fold_digest(configured)),
             sessions: Mutex::default(),
+            ip_blocks: Mutex::default(),
             work_dir: PathBuf::from("/tmp/hkgeotiles-unused-work"),
         };
         assert!(password_matches(&app, configured));

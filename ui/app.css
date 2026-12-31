@@ -95,6 +95,20 @@ summary { cursor: pointer; padding: 8px 0; font-weight: 600; }
 .login-dialog form { padding: 20px; }
 .login-dialog h2 { font-size: 20px; margin: 0; }
 .login-error { color: var(--danger); font-size: 13px; }
+.security-panel { max-width: 720px; margin: 0 auto; }
+.security-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--border); padding-bottom: 12px; }
+.security-heading h2 { margin: 0; font-size: 18px; }
+.security-heading .eyebrow { margin-bottom: 2px; }
+.security-summary { padding: 10px 0; color: var(--muted); font-size: 12.5px; }
+.ip-block-form { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(120px, .8fr) minmax(0, 1fr) auto; gap: 8px; align-items: end; padding: 12px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.ip-block-form .field { margin: 0; }
+.ip-block-form button { min-height: 36px; }
+.security-list { border-top: 1px solid var(--border); }
+.security-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; padding: 9px 0; border-bottom: 1px solid var(--border); }
+.security-row > div { display: grid; min-width: 0; gap: 2px; }
+.security-row b, .security-row span, .security-row small { overflow-wrap: anywhere; }
+.security-row span, .security-row small { color: var(--muted); font-size: 12px; }
+.security-row button { flex: none; padding: 4px 9px; }
 .wfs-panel { margin-bottom: 14px; border: 1px solid var(--border); border-top: 3px solid var(--accent); border-radius: 8px; padding: 14px; background: var(--panel); }
 .wfs-heading, .wfs-section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .wfs-heading h2 { margin: 0; font-size: 18px; }
@@ -149,6 +163,24 @@ summary { cursor: pointer; padding: 8px 0; font-weight: 600; }
 .wfs-layer-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 5px; }
 .wfs-layer-actions button, .wfs-layer-actions a { min-height: 28px; padding: 3px 8px; color: var(--accent); background: transparent; border: 1px solid var(--border); border-radius: 6px; font-size: 11px; text-decoration: none; cursor: pointer; }
 .wfs-empty { padding: 12px 2px; color: var(--muted); font-size: 12.5px; }
+.custom-geojson-manager { padding-bottom: 14px; border-bottom: 1px solid var(--border); }
+.custom-geojson-drop { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 68px; padding: 11px; border: 1px dashed var(--accent); border-radius: 8px; background: color-mix(in srgb, var(--accent-2) 60%, var(--panel)); }
+.custom-geojson-drop.dragging { background: var(--accent-2); border-style: solid; }
+.custom-geojson-drop[aria-busy="true"] { opacity: .65; }
+.custom-geojson-drop strong, .custom-geojson-drop span { display: block; }
+.custom-geojson-drop span { margin-top: 3px; color: var(--muted); font-size: 12px; }
+#custom-geojson-status { min-height: 20px; margin: 5px 0; }
+#custom-geojson-status.error { color: var(--danger); }
+.custom-geojson-list { border-top: 1px solid var(--border); }
+.custom-geojson-row { display: grid; grid-template-columns: 9px minmax(0, 1fr) 22px auto; gap: 8px; align-items: center; padding: 9px 2px; border-bottom: 1px solid var(--border); }
+.custom-geojson-swatch { align-self: stretch; min-height: 34px; border-radius: 3px; }
+.custom-geojson-title { min-width: 0; }
+.custom-geojson-title b, .custom-geojson-title span { display: block; overflow-wrap: anywhere; }
+.custom-geojson-title b { font-size: 12.5px; }
+.custom-geojson-title span { margin-top: 2px; color: var(--muted); font-size: 11px; }
+.custom-geojson-row input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); }
+.custom-geojson-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; }
+.custom-geojson-actions button { min-height: 30px; padding: 3px 8px; font-size: 11px; }
 .file-upload { margin: 0 0 16px; }
 .file-upload[aria-busy="true"] { opacity: .72; }
 #upload-status { min-height: 20px; overflow-wrap: anywhere; }
@@ -289,6 +321,8 @@ dialog footer .muted { flex: 1; font-size: 12px; }
   .zoom-bar { grid-column: 1 / -1; grid-row: 2; }
   .row4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .chips label, .chip-box label { margin-right: 4px; padding-inline: 8px; }
+  .ip-block-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ip-block-form button { grid-column: 1 / -1; }
 }
 @container (max-width: 560px) {
   .dock header { gap: 8px; padding-inline: 8px; }
@@ -331,6 +365,11 @@ dialog footer .muted { flex: 1; font-size: 12px; }
 
 @media (max-width: 699px) {
   #version { display: none; }
+  .custom-geojson-drop { align-items: stretch; flex-direction: column; }
+  .custom-geojson-drop button { min-height: 40px; }
+  .custom-geojson-row { grid-template-columns: 8px minmax(0, 1fr) 24px; }
+  .custom-geojson-actions { grid-column: 2 / -1; justify-content: flex-start; }
+  .custom-geojson-actions button { flex: 1; }
   .top { gap: 5px 8px; padding: 6px 10px; }
   .top-actions { gap: 6px; }
   .top-actions button, .top-actions select { padding-inline: 7px; }
