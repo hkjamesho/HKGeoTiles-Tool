@@ -1,7 +1,7 @@
 # HKGeotiles Tool
 **[Open the live HKGeotiles server](https://hkgeotiles.app)**
 
-**[Open the live HKGeotiles demo map](https://hkgeotiles.app/demo)**
+**[Open the live HKGeotiles server](https://hkgeotiles.app)**
 
 
 

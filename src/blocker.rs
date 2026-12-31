@@ -11,10 +11,12 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// Failed probes after which an address is blocked.
-const LIMIT: u32 = 1;
-/// How long probes are counted, and how long a block lasts.
-const WINDOW: Duration = Duration::from_secs(24 * 60 * 60);
+/// Failed probes before an address is blocked.
+const LIMIT: u32 = 3;
+/// Failed probes must occur within this period to count toward the limit.
+const PROBE_WINDOW: Duration = Duration::from_secs(10 * 60);
+/// How long an address remains blocked after reaching the limit.
+const BLOCK_WINDOW: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_TRACKED: usize = 8192;
 const MAX_EVENTS: usize = 100;
 
@@ -46,7 +48,8 @@ const CLOUDFLARE: &[&str] = &[
 
 struct Record {
     probes: u32,
-    since: Instant,
+    first_probe: Instant,
+    blocked_until: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -69,25 +72,30 @@ impl Blocker {
         self.records
             .lock()
             .get(&ip)
-            .is_some_and(|r| r.probes >= LIMIT && now.duration_since(r.since) < WINDOW)
+            .and_then(|record| record.blocked_until)
+            .is_some_and(|until| until > now)
     }
 
     pub(crate) fn record(&self, ip: IpAddr, path: &str, status: u16, now: Instant) {
         let blocked = {
             let mut records = self.records.lock();
+            records.retain(|_, record| {
+                record.blocked_until.is_some_and(|until| until > now)
+                    || record.blocked_until.is_none()
+                        && now.duration_since(record.first_probe) < PROBE_WINDOW
+            });
             if records.len() >= MAX_TRACKED && !records.contains_key(&ip) {
-                records.retain(|_, r| now.duration_since(r.since) < WINDOW);
-                if records.len() >= MAX_TRACKED {
-                    records.retain(|_, r| r.probes >= LIMIT);
-                }
-                if records.len() >= MAX_TRACKED {
-                    false
-                } else {
-                    record_probe(&mut records, ip, now)
-                }
-            } else {
-                record_probe(&mut records, ip, now)
+                let oldest = records
+                    .iter()
+                    .filter(|(_, record)| record.blocked_until.is_none())
+                    .min_by_key(|(_, record)| record.first_probe)
+                    .map(|(ip, _)| *ip);
+                let Some(oldest) = oldest else {
+                    return;
+                };
+                records.remove(&oldest);
             }
+            record_probe(&mut records, ip, now)
         };
         let event = ProbeEvent {
             ip: ip.to_string(),
@@ -118,20 +126,25 @@ impl Blocker {
 fn record_probe(records: &mut HashMap<IpAddr, Record>, ip: IpAddr, now: Instant) -> bool {
     let record = records.entry(ip).or_insert(Record {
         probes: 0,
-        since: now,
+        first_probe: now,
+        blocked_until: None,
     });
-    if now.duration_since(record.since) >= WINDOW {
+    if record.blocked_until.is_some_and(|until| until > now) {
+        return false;
+    }
+    if record.blocked_until.is_some() || now.duration_since(record.first_probe) >= PROBE_WINDOW {
         *record = Record {
             probes: 0,
-            since: now,
+            first_probe: now,
+            blocked_until: None,
         };
     }
     record.probes = record.probes.saturating_add(1);
-    if record.probes == LIMIT {
-        record.since = now;
+    if record.probes >= LIMIT {
+        record.blocked_until = Some(now + BLOCK_WINDOW);
         true
     } else {
-        record.probes >= LIMIT && now.duration_since(record.since) < WINDOW
+        false
     }
 }
 
@@ -205,19 +218,38 @@ mod tests {
     }
 
     #[test]
-    fn blocks_on_the_first_probe_then_expires() {
+    fn blocks_after_repeated_probes_then_expires() {
         let blocker = Blocker::default();
         let ip: IpAddr = "203.0.113.7".parse().unwrap();
         let start = Instant::now();
         blocker.record(ip, "/.env", 404, start);
-        assert!(blocker.blocked(ip, start));
-        assert!(!blocker.blocked(ip, start + WINDOW));
+        blocker.record(ip, "/.git/config", 404, start + Duration::from_secs(1));
+        assert!(!blocker.blocked(ip, start + Duration::from_secs(2)));
+        blocker.record(ip, "/wp-login.php", 404, start + Duration::from_secs(2));
+        assert!(blocker.blocked(ip, start + Duration::from_secs(3)));
+        assert!(!blocker.blocked(ip, start + Duration::from_secs(3) + BLOCK_WINDOW));
         let events = blocker.recent_events();
-        assert_eq!(events.len(), 1);
+        assert_eq!(events.len(), 3);
         assert_eq!(events[0].ip, ip.to_string());
-        assert_eq!(events[0].path, "/.env");
+        assert_eq!(events[0].path, "/wp-login.php");
         assert_eq!(events[0].status, 404);
         assert!(events[0].blocked);
+    }
+
+    #[test]
+    fn spaced_probes_do_not_reach_the_limit() {
+        let blocker = Blocker::default();
+        let ip: IpAddr = "203.0.113.8".parse().unwrap();
+        let start = Instant::now();
+        blocker.record(ip, "/.env", 404, start);
+        blocker.record(ip, "/.git/config", 404, start + PROBE_WINDOW);
+        blocker.record(
+            ip,
+            "/wp-login.php",
+            404,
+            start + PROBE_WINDOW + Duration::from_secs(1),
+        );
+        assert!(!blocker.blocked(ip, start + PROBE_WINDOW + Duration::from_secs(2)));
     }
 
     #[test]

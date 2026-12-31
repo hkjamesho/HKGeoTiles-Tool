@@ -172,7 +172,6 @@ async fn guard(State(app): St, req: Request, next: Next) -> Response {
 pub fn router(app: Arc<App>) -> Router {
     Router::new()
         .route("/", get(index))
-        .route("/demo", get(demo))
         .route("/health", get(health))
         .route("/public/services", get(public_services))
         .route("/tool", get(tool))
@@ -260,14 +259,6 @@ async fn index() -> Response {
         HeaderValue::from_static("default-src 'self'; img-src 'self' data: blob: https:; connect-src 'self' https:; worker-src blob:; style-src 'self' 'unsafe-inline'; script-src 'self'"),
     );
     r
-}
-
-async fn demo() -> Response {
-    (
-        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-        include_str!("../docs/index.html"),
-    )
-        .into_response()
 }
 
 async fn health() -> &'static str {
@@ -723,24 +714,36 @@ fn login_blocked(client: &str) -> Option<u64> {
     None
 }
 
+const LOGIN_FAILURE_WINDOW_SECONDS: i64 = 15 * 60;
+const LOGIN_BLOCK_SECONDS: u64 = 15 * 60;
+
 fn record_login_failure(client: &str) {
     let mut failures = login_failures().lock();
+    let now = chrono::Utc::now().timestamp();
+    failures.retain(|_, entry| {
+        entry
+            .blocked_until
+            .is_some_and(|until| until > Instant::now())
+            || now.saturating_sub(entry.last_failed_at) < LOGIN_FAILURE_WINDOW_SECONDS
+    });
     let entry = failures.entry(client.to_string()).or_default();
+    if now.saturating_sub(entry.last_failed_at) >= LOGIN_FAILURE_WINDOW_SECONDS {
+        *entry = LoginFailures::default();
+    }
     entry.count = entry.count.saturating_add(1);
-    entry.last_failed_at = chrono::Utc::now().timestamp();
+    entry.last_failed_at = now;
     if entry.count >= 5 {
-        entry.blocked_until = Some(Instant::now() + Duration::from_secs(15 * 60));
+        entry.blocked_until = Some(Instant::now() + Duration::from_secs(LOGIN_BLOCK_SECONDS));
     }
     if failures.len() > 4096 {
-        failures.clear();
-        failures.insert(
-            client.to_string(),
-            LoginFailures {
-                count: 1,
-                blocked_until: None,
-                last_failed_at: chrono::Utc::now().timestamp(),
-            },
-        );
+        let remove = failures
+            .iter()
+            .filter(|(ip, _)| ip.as_str() != client)
+            .min_by_key(|(_, entry)| entry.last_failed_at)
+            .map(|(ip, _)| ip.clone());
+        if let Some(remove) = remove {
+            failures.remove(&remove);
+        }
     }
 }
 
@@ -4659,7 +4662,7 @@ mod tests {
         let Json(status) = security_status(State(app), Extension(scanner), HeaderMap::new()).await;
         assert_eq!(status["scanner_events"].as_array().unwrap().len(), 1);
         assert_eq!(status["scanner_events"][0]["path"], "/.env");
-        assert_eq!(status["scanner_events"][0]["blocked"], true);
+        assert_eq!(status["scanner_events"][0]["blocked"], false);
     }
 
     #[test]
