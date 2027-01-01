@@ -169,6 +169,43 @@ async fn guard(State(app): St, req: Request, next: Next) -> Response {
     res
 }
 
+async fn public_service_cors(req: Request, next: Next) -> Response {
+    let path = req.uri().path();
+    let public_service = matches!(
+        path,
+        "/health"
+            | "/public/services"
+            | "/wmts"
+            | "/geoserver/gwc/service/wmts"
+            | "/wms"
+            | "/geoserver/wms"
+            | "/wfs"
+            | "/geoserver/ows"
+    ) || path.starts_with("/tiles/")
+        || path.starts_with("/xyz/");
+    let method = req.method().clone();
+    let mut response = next.run(req).await;
+    if public_service && matches!(method, Method::GET | Method::HEAD | Method::OPTIONS) {
+        if method == Method::OPTIONS && response.status() == StatusCode::METHOD_NOT_ALLOWED {
+            *response.status_mut() = StatusCode::NO_CONTENT;
+        }
+        let headers = response.headers_mut();
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_ORIGIN,
+            HeaderValue::from_static("*"),
+        );
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_METHODS,
+            HeaderValue::from_static("GET, HEAD, OPTIONS"),
+        );
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_HEADERS,
+            HeaderValue::from_static("*"),
+        );
+    }
+    response
+}
+
 pub fn router(app: Arc<App>) -> Router {
     Router::new()
         .route("/", get(index))
@@ -234,6 +271,7 @@ pub fn router(app: Arc<App>) -> Router {
             Arc::new(blocker::Blocker::new(Some(&app.work_dir))),
             blocker::layer,
         ))
+        .layer(middleware::from_fn(public_service_cors))
         .with_state(app)
 }
 
@@ -3331,12 +3369,19 @@ async fn wfs(
             }
             features.push(published);
             if features.len() >= limit {
-                return Json(json!({"type": "FeatureCollection", "features": features}))
+                return (
+                    [(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")],
+                    Json(json!({"type": "FeatureCollection", "features": features})),
+                )
                     .into_response();
             }
         }
     }
-    Json(json!({"type": "FeatureCollection", "features": features})).into_response()
+    (
+        [(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")],
+        Json(json!({"type": "FeatureCollection", "features": features})),
+    )
+        .into_response()
 }
 
 async fn ows(
@@ -3634,6 +3679,15 @@ pub fn serve(host: &str, port: u16, browser: bool, public: bool) -> Result<()> {
     })
 }
 
+fn single_mbtiles_router(app: Arc<App>) -> Router {
+    Router::new()
+        .route("/tiles/{id}/tilejson.json", get(tilejson))
+        .route("/tiles/{id}/{z}/{x}/{y}", get(tile))
+        .layer(middleware::from_fn_with_state(app.clone(), guard))
+        .layer(middleware::from_fn(public_service_cors))
+        .with_state(app)
+}
+
 /// Serve one MBTiles file as XYZ (optionally to the LAN for QGIS / mobile apps on the same network).
 pub fn serve_mbtiles(file: &Path, port: u16, lan: bool) -> Result<()> {
     let p = file.canonicalize()?;
@@ -3651,12 +3705,7 @@ pub fn serve_mbtiles(file: &Path, port: u16, lan: bool) -> Result<()> {
         if lan {
             eprintln!("LAN mode: replace {host} with this computer's IP address. Read-only tile routes only.");
         }
-        let r = Router::new()
-            .route("/tiles/{id}/tilejson.json", get(tilejson))
-            .route("/tiles/{id}/{z}/{x}/{y}", get(tile))
-            .layer(middleware::from_fn_with_state(app.clone(), guard))
-            .with_state(app);
-        axum::serve(listener, r).with_graceful_shutdown(shutdown()).await?;
+        axum::serve(listener, single_mbtiles_router(app)).with_graceful_shutdown(shutdown()).await?;
         Ok(())
     })
 }
@@ -3719,6 +3768,111 @@ mod tests {
 
     fn test_app(path: &Path) -> (Arc<App>, String) {
         test_app_with_format(path, ImageFormat::Png)
+    }
+
+    #[tokio::test]
+    async fn public_map_services_support_cors() {
+        let temp = tempfile::tempdir().unwrap();
+        let (app, id) = test_app(&temp.path().join("test.mbtiles"));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let main_app = app.clone();
+        let server =
+            tokio::spawn(async move { axum::serve(listener, router(main_app)).await.unwrap() });
+        let client = reqwest::Client::new();
+        for path in [
+            "/health".to_string(),
+            "/public/services".to_string(),
+            "/wfs?REQUEST=GetFeature".to_string(),
+            "/wfs?REQUEST=invalid".to_string(),
+            "/geoserver/ows?SERVICE=WFS&REQUEST=GetFeature".to_string(),
+            "/wmts?REQUEST=invalid".to_string(),
+            "/geoserver/gwc/service/wmts?REQUEST=GetCapabilities".to_string(),
+            "/wms?REQUEST=invalid".to_string(),
+            "/geoserver/wms?REQUEST=GetCapabilities".to_string(),
+            format!("/tiles/{id}/tilejson.json"),
+            format!("/tiles/{id}/0/0/0"),
+            "/xyz/missing/0/0/0".to_string(),
+        ] {
+            let response = client
+                .get(format!("http://{address}{path}"))
+                .header(header::ORIGIN, "https://viewer.example")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(
+                response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+                "*",
+                "{path}"
+            );
+        }
+        let response = client
+            .request(Method::OPTIONS, format!("http://{address}/wfs"))
+            .header(header::ORIGIN, "https://viewer.example")
+            .header(header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
+            .header(header::ACCESS_CONTROL_REQUEST_HEADERS, "x-example")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        assert_eq!(response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+        assert_eq!(
+            response.headers()[header::ACCESS_CONTROL_ALLOW_METHODS],
+            "GET, HEAD, OPTIONS"
+        );
+        assert_eq!(
+            response.headers()[header::ACCESS_CONTROL_ALLOW_HEADERS],
+            "*"
+        );
+        let response = client
+            .get(format!("http://{address}/api/auth/session"))
+            .header(header::ORIGIN, "https://viewer.example")
+            .send()
+            .await
+            .unwrap();
+        assert!(
+            !response
+                .headers()
+                .contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+        );
+        server.abort();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, single_mbtiles_router(app))
+                .await
+                .unwrap()
+        });
+        for path in [
+            format!("/tiles/{id}/tilejson.json"),
+            "/tiles/missing/0/0/0".to_string(),
+        ] {
+            let response = client
+                .get(format!("http://{address}{path}"))
+                .header(header::ORIGIN, "https://viewer.example")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(
+                response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+                "*",
+                "{path}"
+            );
+        }
+        let response = client
+            .request(
+                Method::OPTIONS,
+                format!("http://{address}/tiles/{id}/tilejson.json"),
+            )
+            .header(header::ORIGIN, "https://viewer.example")
+            .header(header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        assert_eq!(response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+        server.abort();
     }
 
     #[tokio::test]
@@ -3852,6 +4006,7 @@ mod tests {
                 ("REQUEST".into(), "GetFeature".into()),
                 ("TYPENAMES".into(), "hkgeotiles:uploaded_features".into()),
                 ("OUTPUTFORMAT".into(), "application/geo+json".into()),
+                ("COUNT".into(), "1".into()),
                 (
                     "COLLECTION".into(),
                     uploaded["collection"]["id"].as_str().unwrap().into(),
@@ -3860,6 +4015,7 @@ mod tests {
             HeaderMap::new(),
         )
         .await;
+        assert_eq!(response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap();
@@ -3912,11 +4068,28 @@ mod tests {
             HeaderMap::new(),
         )
         .await;
+        assert_eq!(direct.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
         let direct = axum::body::to_bytes(direct.into_body(), usize::MAX)
             .await
             .unwrap();
         let direct: Value = serde_json::from_slice(&direct).unwrap();
         assert_eq!(direct["features"].as_array().unwrap().len(), 1);
+
+        let empty = wfs(
+            State(app.clone()),
+            Query(HashMap::from([
+                ("REQUEST".into(), "GetFeature".into()),
+                ("COLLECTION".into(), "missing".into()),
+            ])),
+            HeaderMap::new(),
+        )
+        .await;
+        assert_eq!(empty.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+        let empty = axum::body::to_bytes(empty.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let empty: Value = serde_json::from_slice(&empty).unwrap();
+        assert!(empty["features"].as_array().unwrap().is_empty());
 
         let mut headers = HeaderMap::new();
         headers.insert(header::HOST, HeaderValue::from_static("maps.example"));
