@@ -1429,15 +1429,35 @@ fn register(app: &App, p: &Path) -> Result<Value> {
     // Reopen on every output scan. SQLite handles remain attached to the old
     // inode after atomic MBTiles replacement, so a path-only cache serves stale
     // tiles after repacking.
-    let r = Arc::new(Reader::open(p)?);
-    let id = r
+    let mut r = Arc::new(Reader::open(p)?);
+    let persisted = r
         .metadata
         .get("hk_geotiles_id")
         .filter(|id| id.len() == 16 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .cloned()
-        .unwrap_or_else(|| tile_id(p));
+        .cloned();
+    let mut id = persisted.clone().unwrap_or_else(|| tile_id(p));
     {
         let mut t = app.tiles.lock();
+        if t.contains_key(&id) && t.get(&id).is_some_and(|existing| existing.path() != p) {
+            let mut n = 0u32;
+            id = loop {
+                let candidate = if n == 0 {
+                    path_id(p)
+                } else {
+                    hex::encode(&Sha256::digest(format!("{}#{}", p.display(), n).as_bytes())[..8])
+                };
+                if !t.contains_key(&candidate) {
+                    break candidate;
+                }
+                n = n.saturating_add(1);
+            };
+            let conn = rusqlite::Connection::open(p)?;
+            conn.execute(
+                "INSERT INTO metadata(name,value) VALUES('hk_geotiles_id',?1) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
+                rusqlite::params![&id],
+            )?;
+            r = Arc::new(Reader::open(p)?);
+        }
         t.insert(id.clone(), r.clone());
         app.tile_cache.lock().invalidate(&id);
     }

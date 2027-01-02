@@ -3,6 +3,7 @@ use crate::geo;
 use crate::jobs::Ctx;
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OpenFlags, params};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -160,8 +161,10 @@ pub fn pack(
             }
         }
         let center_z = zmin + (zmax - zmin) / 2;
+        let id = hex::encode(&Sha256::digest(final_name.as_bytes())[..8]);
         let mut md: Vec<(String, String)> = vec![
             ("name".into(), final_name.clone()),
+            ("hk_geotiles_id".into(), id),
             ("format".into(), fmt.clone()),
             ("type".into(), "baselayer".into()),
             ("version".into(), "1.4".into()),
@@ -298,6 +301,31 @@ mod tests {
         assert!((bounds[1] - south).abs() < 1e-8);
         assert!((bounds[2] - east).abs() < 1e-8);
         assert!((bounds[3] - north).abs() < 1e-8);
+    }
+
+    #[test]
+    fn pack_names_have_distinct_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let xyz = dir.path().join("xyz");
+        std::fs::create_dir_all(xyz.join("10/0")).unwrap();
+        std::fs::write(xyz.join("10/0/0.webp"), b"tile").unwrap();
+        std::fs::write(xyz.join("metadata.json"), br#"{"format":"webp"}"#).unwrap();
+
+        let mut ids = Vec::new();
+        for name in [
+            "WebP-dsm2020-cedd",
+            "WebP-dtm2020-cedd",
+            "WebP-vom2020-cedd",
+        ] {
+            let info = pack(&xyz, dir.path(), name, &[], &Ctx::detached()).unwrap();
+            let reader = Reader::open(&info.path).unwrap();
+            ids.push(reader.metadata["hk_geotiles_id"].clone());
+        }
+
+        assert_ne!(ids[0], ids[1]);
+        assert_ne!(ids[0], ids[2]);
+        assert_ne!(ids[1], ids[2]);
+        assert!(ids.iter().all(|id| id.len() == 16));
     }
 
     #[test]
