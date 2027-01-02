@@ -205,6 +205,7 @@
       </div>
       <progress id="local-upload-progress" class="local-upload-progress" max="100" value="0" aria-label="ZIP upload progress" hidden></progress>
       <div id="local-upload-status" class="hint" role="status" aria-live="polite"></div>
+      <button type="button" class="ghost" id="local-upload-retry" data-t="重試解壓|Retry extraction" hidden></button>
       <input type="file" id="local-upload-zip-file" accept=".zip,application/zip" hidden>
       <div class="row2">
         <label class="field"><span data-t="分組方式|Grouping"></span><select data-k="local_layout">
@@ -345,6 +346,7 @@
         <button type="button" class="ghost" id="upload-zip" data-t="上傳 ZIP 到本機圖源儲存區|Upload ZIP to local-source storage"></button>
       </div>
       <div id="upload-status" class="hint" aria-live="polite"></div>
+      <button type="button" class="ghost" id="upload-retry" data-t="重試解壓|Retry extraction" hidden></button>
       <input type="file" id="upload-mbtiles-file" accept=".mbtiles,application/vnd.sqlite3" hidden>
       <input type="file" id="upload-gzip-file" accept=".gz,application/gzip" hidden>
       <input type="file" id="upload-zip-file" accept=".zip,application/zip" hidden>

@@ -243,6 +243,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/manage/empty-trash", post(manage_empty_trash))
         .route("/api/upload/mbtiles", post(upload_mbtiles))
         .route("/api/upload/progress/{id}", get(upload_progress))
+        .route("/api/upload/retry/{id}", post(retry_archive))
         .route("/api/upload/geojson", post(upload_geojson))
         .route("/api/upload/gzip", post(upload_archive))
         .route("/api/upload/zip", post(upload_archive))
@@ -2177,6 +2178,21 @@ struct UploadQuery {
     progress: Option<String>,
 }
 
+struct ArchiveUpload {
+    name: String,
+    decoded_name: String,
+    is_zip: bool,
+    is_tar: bool,
+    upload_dir: PathBuf,
+    target_dir: PathBuf,
+    compressed_size: u64,
+}
+
+fn failed_archives() -> &'static Mutex<HashMap<String, ArchiveUpload>> {
+    static FAILED: OnceLock<Mutex<HashMap<String, ArchiveUpload>>> = OnceLock::new();
+    FAILED.get_or_init(Mutex::default)
+}
+
 fn archive_progresses() -> &'static Mutex<HashMap<String, Value>> {
     static PROGRESSES: OnceLock<Mutex<HashMap<String, Value>>> = OnceLock::new();
     PROGRESSES.get_or_init(Mutex::default)
@@ -2592,15 +2608,68 @@ async fn upload_archive(
             return Err(error.into());
         }
     };
-    let progress_id = query.progress.filter(|id| valid_progress_id(&id));
+    let progress_id = query.progress.filter(|id| valid_progress_id(id));
+    let upload = ArchiveUpload {
+        name,
+        decoded_name,
+        is_zip,
+        is_tar,
+        upload_dir,
+        target_dir,
+        compressed_size,
+    };
+    let asynchronous = progress_id.is_some();
+    set_archive_progress(
+        progress_id.as_deref(),
+        json!({"phase":"extracting","done":false,"percent":0}),
+    );
+    let job = extract_uploaded_archive(upload, progress_id);
+    if asynchronous {
+        tokio::spawn(job);
+        Ok(Json(json!({"ok":true,"accepted":true})))
+    } else {
+        Ok(Json(job.await?))
+    }
+}
+
+async fn retry_archive(AxPath(id): AxPath<String>) -> ApiResult {
+    if !valid_progress_id(&id) {
+        return Err(anyhow!("無效的上傳進度識別碼").into());
+    }
+    let upload = failed_archives()
+        .lock()
+        .remove(&id)
+        .ok_or_else(|| anyhow!("找不到可重試的壓縮檔"))?;
+    set_archive_progress(
+        Some(&id),
+        json!({"phase":"extracting","done":false,"percent":0}),
+    );
+    tokio::spawn(extract_uploaded_archive(upload, Some(id)));
+    Ok(Json(json!({"ok":true,"accepted":true})))
+}
+
+async fn extract_uploaded_archive(
+    upload: ArchiveUpload,
+    progress_id: Option<String>,
+) -> Result<Value> {
     set_archive_progress(
         progress_id.as_deref(),
         json!({"phase":"extracting","done":false,"percent":0,"entries":0,"total_entries":0,"extracted_bytes":0}),
     );
-    let cleanup_upload_dir = upload_dir.clone();
+    let upload_dir = upload.upload_dir.clone();
+    let compressed = upload_dir.join(&upload.name);
+    let output_dir = upload_dir.join("contents");
+    let extraction_dir = output_dir.clone();
     let extraction_progress_id = progress_id.clone();
-    let result = blocking(move || {
+    let name = upload.name.clone();
+    let decoded_name = upload.decoded_name.clone();
+    let is_zip = upload.is_zip;
+    let is_tar = upload.is_tar;
+    let target_dir = upload.target_dir.clone();
+    let compressed_size = upload.compressed_size;
+    let extraction = move || {
         use std::io::{Read, Write};
+        std::fs::create_dir(&extraction_dir)?;
         let size = if is_zip {
             let mut archive = zip::ZipArchive::new(std::fs::File::open(&compressed)?)?;
             let total_entries = archive.len();
@@ -2622,7 +2691,7 @@ async fn upload_archive(
                 if relative.as_os_str().is_empty() {
                     bail!("ZIP 包含空白路徑");
                 }
-                let destination = upload_dir.join(relative);
+                let destination = extraction_dir.join(relative);
                 if entry.is_dir() {
                     std::fs::create_dir_all(&destination)?;
                     continue;
@@ -2674,14 +2743,14 @@ async fn upload_archive(
         } else {
             let input = std::fs::File::open(&compressed)?;
             let mut decoder = flate2::read::GzDecoder::new(input);
-            let decoded_path = upload_dir.join(if is_tar {
+            let decoded_path = extraction_dir.join(if is_tar {
                 ".payload.tar"
             } else {
                 decoded_name.as_str()
             });
             let mut writer = std::fs::File::create(&decoded_path)?;
-            let mut limited = std::io::Read::by_ref(&mut decoder)
-                .take(MAX_GZIP_EXTRACT_BYTES.saturating_add(1));
+            let mut limited =
+                std::io::Read::by_ref(&mut decoder).take(MAX_GZIP_EXTRACT_BYTES.saturating_add(1));
             let decoded_size = std::io::copy(&mut limited, &mut writer)?;
             writer.sync_all()?;
             if decoded_size > MAX_GZIP_EXTRACT_BYTES {
@@ -2709,20 +2778,19 @@ async fn upload_archive(
                     {
                         bail!("TAR 包含不安全路徑：{}", path.display());
                     }
-                    entry.unpack_in(&upload_dir)?;
+                    entry.unpack_in(&extraction_dir)?;
                 }
                 std::fs::remove_file(&decoded_path)?;
             }
             decoded_size
         };
-        std::fs::remove_file(&compressed)?;
         if is_zip {
             std::fs::write(
-                upload_dir.join(UPLOADED_SOURCE_MARKER),
+                extraction_dir.join(UPLOADED_SOURCE_MARKER),
                 format!("Uploaded archive: {name}\n"),
             )?;
         }
-        std::fs::rename(&upload_dir, &target_dir)?;
+        std::fs::rename(&extraction_dir, &target_dir)?;
         Ok(json!({
             "ok": true,
             "folder": target_dir.display().to_string(),
@@ -2731,22 +2799,45 @@ async fn upload_archive(
             "compressed_size": compressed_size,
             "size": size
         }))
-    })
-    .await;
+    };
+    let result = blocking(extraction).await;
     match &result {
-        Ok(value) => set_archive_progress(
-            progress_id.as_deref(),
-            json!({"phase":"complete","done":true,"percent":100,"size":value["size"]}),
-        ),
-        Err(error) => {
+        Ok(value) => {
+            let _ = tokio::fs::remove_dir_all(&upload_dir).await;
             set_archive_progress(
                 progress_id.as_deref(),
-                json!({"phase":"error","done":true,"percent":0,"error":error.to_string()}),
+                json!({"phase":"complete","done":true,"percent":100,"size":value["size"],"result":value}),
             );
-            let _ = tokio::fs::remove_dir_all(&cleanup_upload_dir).await;
+            return result;
+        }
+        Err(error) => {
+            let cleaned =
+                tokio::fs::remove_dir_all(&output_dir).await.is_ok() || !output_dir.exists();
+            let retryable = if let Some(id) = progress_id
+                .as_ref()
+                .filter(|_| cleaned && upload.upload_dir.join(&upload.name).is_file())
+            {
+                let mut failed = failed_archives().lock();
+                if failed.len() < 256 {
+                    failed.insert(id.clone(), upload);
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            set_archive_progress(
+                progress_id.as_deref(),
+                json!({"phase":"error","done":true,"percent":0,"error":format!("{error:#}"),"retryable":retryable}),
+            );
+            if retryable {
+                return result;
+            }
         }
     }
-    Ok(Json(result?))
+    let _ = tokio::fs::remove_dir_all(&upload_dir).await;
+    result
 }
 
 async fn open_path(Json(b): Json<PathBody>) -> ApiResult {
@@ -4214,6 +4305,135 @@ mod tests {
             b"zip archive content"
         );
         assert!(uploaded["file"].is_null());
+    }
+
+    #[tokio::test]
+    async fn archive_progress_reports_background_results_and_errors() {
+        let temp = tempfile::tempdir().unwrap();
+        let app = Arc::new(App {
+            jobs: Jobs::default(),
+            token: new_token(),
+            lan: true,
+            port: 8765,
+            tiles: Mutex::default(),
+            tile_cache: Mutex::default(),
+            admin_hash: None,
+            admin_fold_hash: None,
+            sessions: Mutex::default(),
+            ip_blocks: Mutex::default(),
+            work_dir: temp.path().join("HK-Geotiles-Output"),
+        });
+        let mut archive = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        use std::io::Write;
+        archive
+            .start_file("example.txt", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        archive.write_all(b"content").unwrap();
+        let zip_bytes = archive.finish().unwrap().into_inner();
+
+        for (name, id, bytes, succeeds) in [
+            ("good.zip", "test-progress-good", zip_bytes, true),
+            ("bad.zip", "test-progress-bad", b"not a zip".to_vec(), false),
+        ] {
+            let Json(accepted) = upload_archive(
+                State(app.clone()),
+                Query(UploadQuery {
+                    name: name.into(),
+                    publish: None,
+                    progress: Some(id.into()),
+                }),
+                HeaderMap::new(),
+                Body::from(bytes),
+            )
+            .await
+            .unwrap();
+            assert_eq!(accepted["accepted"], true);
+            let progress = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                loop {
+                    let Json(progress) = upload_progress(AxPath(id.into())).await.unwrap();
+                    if progress["done"] == true {
+                        break progress;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+            if succeeds {
+                assert_eq!(progress["phase"], "complete");
+                assert_eq!(progress["result"]["archive"], true);
+                assert_eq!(
+                    std::fs::read(temp.path().join("local/good/example.txt")).unwrap(),
+                    b"content"
+                );
+            } else {
+                assert_eq!(progress["phase"], "error");
+                assert!(
+                    progress["error"]
+                        .as_str()
+                        .is_some_and(|error| !error.is_empty())
+                );
+                assert!(!temp.path().join("local/bad").exists());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_archive_extraction_can_retry_without_uploading_again() {
+        let temp = tempfile::tempdir().unwrap();
+        let upload_dir = temp.path().join(".bundle.upload-test");
+        let target_dir = temp.path().join("bundle");
+        std::fs::create_dir(&upload_dir).unwrap();
+        std::fs::write(&target_dir, b"temporary conflict").unwrap();
+        let mut archive = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        use std::io::Write;
+        archive
+            .start_file("example.txt", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        archive.write_all(b"content").unwrap();
+        let bytes = archive.finish().unwrap().into_inner();
+        std::fs::write(upload_dir.join("bundle.zip"), &bytes).unwrap();
+        let id = "test-retry-archive";
+        let upload = ArchiveUpload {
+            name: "bundle.zip".into(),
+            decoded_name: String::new(),
+            is_zip: true,
+            is_tar: false,
+            upload_dir: upload_dir.clone(),
+            target_dir: target_dir.clone(),
+            compressed_size: bytes.len() as u64,
+        };
+        assert!(
+            extract_uploaded_archive(upload, Some(id.into()))
+                .await
+                .is_err()
+        );
+        let Json(failed) = upload_progress(AxPath(id.into())).await.unwrap();
+        assert_eq!(failed["retryable"], true);
+        assert!(upload_dir.join("bundle.zip").is_file());
+        assert!(!upload_dir.join("contents").exists());
+
+        std::fs::remove_file(&target_dir).unwrap();
+        let Json(accepted) = retry_archive(AxPath(id.into())).await.unwrap();
+        assert_eq!(accepted["accepted"], true);
+        let progress = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let Json(progress) = upload_progress(AxPath(id.into())).await.unwrap();
+                if progress["done"] == true {
+                    break progress;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(progress["phase"], "complete");
+        assert_eq!(
+            std::fs::read(target_dir.join("example.txt")).unwrap(),
+            b"content"
+        );
+        assert!(!upload_dir.exists());
+        assert!(retry_archive(AxPath(id.into())).await.is_err());
     }
 
     #[tokio::test]

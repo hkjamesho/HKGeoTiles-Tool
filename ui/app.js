@@ -840,41 +840,51 @@ async function uploadFile(endpoint, file, publishName = '', onProgress = null, p
   });
 }
 
-async function pollArchiveProgress(id, stop, onProgress) {
-  while (!stop()) {
+async function pollArchiveProgress(id, onProgress) {
+  let failures = 0;
+  while (true) {
+    let progress;
     try {
-      const progress = await api(`/api/upload/progress/${encodeURIComponent(id)}`);
-      onProgress(progress);
-      if (progress.done) return;
-    } catch { /* The upload request reports terminal failures. */ }
+      progress = await api(`/api/upload/progress/${encodeURIComponent(id)}`);
+      failures = 0;
+    } catch (error) {
+      failures += 1;
+      if (failures >= 5) throw error;
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      continue;
+    }
+    if (progress.phase === 'waiting') throw new Error(t('找不到解壓工作。', 'Extraction job not found.'));
+    onProgress(progress);
+    if (progress.done) {
+      if (progress.error) {
+        const error = new Error(progress.error);
+        error.retryable = progress.retryable === true;
+        throw error;
+      }
+      if (!progress.result) throw new Error(t('解壓結果不可用。', 'Extraction result unavailable.'));
+      return progress.result;
+    }
     await new Promise(resolve => setTimeout(resolve, 400));
   }
 }
 
-async function uploadLocalZip(file) {
+async function uploadLocalZip(file, retryId = '') {
   if (!file) return;
   if (!file.name.toLowerCase().endsWith('.zip')) throw new Error(t('只接受 ZIP 圖源檔案。', 'Only ZIP source files are accepted.'));
   const drop = $('#local-source-upload');
   const status = $('#local-upload-status');
   const progress = $('#local-upload-progress');
+  const retry = $('#local-upload-retry');
+  retry.hidden = true;
   drop.setAttribute('aria-busy', 'true');
   $('#local-upload-zip').disabled = true;
   progress.hidden = false;
   progress.value = 0;
-  const progressId = crypto.randomUUID().replaceAll('-', '');
-  let finished = false;
-  const poller = pollArchiveProgress(progressId, () => finished, extraction => {
-    if (extraction.phase !== 'extracting') return;
-    const percent = Number(extraction.percent) || 0;
-    progress.value = percent;
-    const current = extraction.current || t('ZIP 內容', 'ZIP contents');
-    const extracted = formatBytes(Number(extraction.extracted_bytes) || 0);
-    const expected = formatBytes(Number(extraction.expected_bytes) || 0);
-    status.textContent = t(`解壓 ZIP… ${percent}%（${extracted} / ${expected}）· ${current}`, `Extracting ZIP… ${percent}% (${extracted} / ${expected}) · ${current}`);
-  });
-  status.textContent = t(`正在上傳 ${file.name}… 0%`, `Uploading ${file.name}… 0%`);
+  const progressId = retryId || crypto.randomUUID().replaceAll('-', '');
+  status.textContent = retryId ? t('正在重試解壓…', 'Retrying extraction…') : t(`正在上傳 ${file.name}… 0%`, `Uploading ${file.name}… 0%`);
   try {
-    const result = await uploadFile('/api/upload/zip', file, '', (loaded, total) => {
+    if (retryId) await api(`/api/upload/retry/${encodeURIComponent(progressId)}`, {});
+    else await uploadFile('/api/upload/zip', file, '', (loaded, total) => {
       const percent = Math.min(100, Math.round(loaded / Math.max(1, total) * 100));
       if (loaded >= total) {
         progress.removeAttribute('value');
@@ -886,8 +896,15 @@ async function uploadLocalZip(file) {
       const size = formatBytes(total);
       status.textContent = t(`正在上傳 ${file.name}… ${percent}%（${uploaded} / ${size}）`, `Uploading ${file.name}… ${percent}% (${uploaded} / ${size})`);
     }, progressId);
-    finished = true;
-    await poller;
+    const result = await pollArchiveProgress(progressId, extraction => {
+      if (extraction.phase !== 'extracting') return;
+      const percent = Number(extraction.percent) || 0;
+      progress.value = percent;
+      const current = extraction.current || t('ZIP 內容', 'ZIP contents');
+      const extracted = formatBytes(Number(extraction.extracted_bytes) || 0);
+      const expected = formatBytes(Number(extraction.expected_bytes) || 0);
+      status.textContent = t(`解壓 ZIP… ${percent}%（${extracted} / ${expected}）· ${current}`, `Extracting ZIP… ${percent}% (${extracted} / ${expected}) · ${current}`);
+    });
     progress.value = 100;
     const paths = Array.isArray(S.cfg.local_paths) ? S.cfg.local_paths : [];
     if (!paths.includes(result.folder)) setCfg('local_paths', [...paths, result.folder], { write: true });
@@ -896,21 +913,22 @@ async function uploadLocalZip(file) {
     progress.value = 100;
     status.textContent = t(`完成：已解壓並掃描 ${result.folder}`, `Complete: extracted and scanned ${result.folder}`);
   } catch (error) {
-    finished = true;
     progress.hidden = true;
     status.textContent = error.message;
+    if (error.retryable) {
+      retry.hidden = false;
+      retry.onclick = guard(() => uploadLocalZip(file, progressId));
+    }
     throw error;
   } finally {
-    finished = true;
-    await poller.catch(() => {});
     drop.removeAttribute('aria-busy');
     $('#local-upload-zip').disabled = false;
   }
 }
 
-async function pickAndUpload(endpoint, inputSelector) {
+async function pickAndUpload(endpoint, inputSelector, retryFile = null, retryId = '') {
   const input = $(inputSelector);
-  const file = await new Promise(resolve => {
+  const file = retryFile || await new Promise(resolve => {
     input.value = '';
     input.onchange = () => resolve(input.files?.[0] || null);
     input.click();
@@ -918,17 +936,42 @@ async function pickAndUpload(endpoint, inputSelector) {
   if (!file) return;
   const panel = input.closest('.file-upload');
   const status = $('#upload-status');
+  const retry = $('#upload-retry');
+  retry.hidden = true;
   panel.setAttribute('aria-busy', 'true');
   $$('#upload-mbtiles, #upload-gzip, #upload-zip').forEach(button => { button.disabled = true; });
   status.textContent = t(`正在上傳 ${file.name}…`, `Uploading ${file.name}…`);
   try {
-    const result = await uploadFile(endpoint, file);
+    const archive = endpoint === '/api/upload/zip' || endpoint === '/api/upload/gzip';
+    const progressId = archive ? (retryId || crypto.randomUUID().replaceAll('-', '')) : '';
+    let result;
+    if (retryId) await api(`/api/upload/retry/${encodeURIComponent(progressId)}`, {});
+    else result = await uploadFile(endpoint, file, '', null, progressId);
+    if (archive) {
+      status.textContent = t(`正在解壓 ${file.name}…`, `Extracting ${file.name}…`);
+      try {
+        result = await pollArchiveProgress(progressId, extraction => {
+          if (extraction.phase === 'extracting' && extraction.expected_bytes) {
+            status.textContent = t(`正在解壓 ${file.name}… ${extraction.percent}%`, `Extracting ${file.name}… ${extraction.percent}%`);
+          }
+        });
+      } catch (error) {
+        if (error.retryable) {
+          retry.hidden = false;
+          retry.onclick = guard(() => pickAndUpload(endpoint, inputSelector, file, progressId));
+        }
+        throw error;
+      }
+    }
     status.textContent = result.folder
       ? t(`已解壓至 ${result.folder}`, `Extracted to ${result.folder}`)
       : t(`已發布 ${result.output.name}`, `Published ${result.output.name}`);
     await loadOutputs();
     await loadManagedFiles(result.folder || S.cfg.work);
     toast(t('上傳完成', 'Upload complete'));
+  } catch (error) {
+    status.textContent = error.message;
+    throw error;
   } finally {
     panel.removeAttribute('aria-busy');
     $$('#upload-mbtiles, #upload-gzip, #upload-zip').forEach(button => { button.disabled = false; });
